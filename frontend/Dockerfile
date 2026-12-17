@@ -21,7 +21,7 @@ RUN xcaddy build v2.11.9 --output /usr/bin/caddy \
     --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2
 
 FROM caddy:2.11.9-alpine AS production
-ARG OS_PATCH_EPOCH=2026-12-11
+ARG OS_PATCH_EPOCH=2026-12-17
 RUN : "${OS_PATCH_EPOCH}" && apk upgrade --no-cache
 COPY --from=caddy-build /usr/bin/caddy /usr/bin/caddy
 COPY --from=build /app/dist /srv
