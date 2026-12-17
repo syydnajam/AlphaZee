@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-ARG OS_PATCH_EPOCH=2026-12-11
+ARG OS_PATCH_EPOCH=2026-12-17
 RUN : "${OS_PATCH_EPOCH}" \
     && apt-get update \
     && apt-get upgrade -y \
