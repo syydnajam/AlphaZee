@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def latest_main():
-    request = Request('https://api.github.com/repos/syednajam01/AlphaZee/commits/main', headers={
+    request = Request('https://api.github.com/repos/syydnajam/AlphaZee/commits/main', headers={
         'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
     with urlopen(request, timeout=20) as response:
         return json.load(response)['sha']

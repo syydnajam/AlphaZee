@@ -76,7 +76,7 @@ def validate_manifest(data):
     if not isinstance(data.get('sequence'), int) or data['sequence'] < 1:
         raise DeploymentError('Invalid workflow sequence')
     for name in ('api', 'web'):
-        if not re.fullmatch(r'ghcr\.io/syednajam01/alphazee-' + name + r'@sha256:[a-f0-9]{64}', data.get(name, '')):
+        if not re.fullmatch(r'ghcr\.io/syydnajam/alphazee-' + name + r'@sha256:[a-f0-9]{64}', data.get(name, '')):
             raise DeploymentError('Only expected digest-pinned images may be deployed')
     approved = data.get('backward_compatible_heads', [])
     if not isinstance(approved, list) or any(not re.fullmatch('[a-f0-9]{12,40}', head) for head in approved):

@@ -8,7 +8,7 @@ import os
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-BASE = 'https://api.github.com/repos/syednajam01/AlphaZee'
+BASE = 'https://api.github.com/repos/syydnajam/AlphaZee'
 
 
 def main():

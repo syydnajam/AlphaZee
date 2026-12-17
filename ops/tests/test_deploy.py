@@ -15,8 +15,8 @@ OLD = '6e4a2b8d0c1f'
 
 
 def manifest():
-    return {'sha': SHA, 'sequence': 2, 'api': 'ghcr.io/syednajam01/alphazee-api@sha256:' + '1' * 64,
-            'web': 'ghcr.io/syednajam01/alphazee-web@sha256:' + '2' * 64, 'backward_compatible_heads': []}
+    return {'sha': SHA, 'sequence': 2, 'api': 'ghcr.io/syydnajam/alphazee-api@sha256:' + '1' * 64,
+            'web': 'ghcr.io/syydnajam/alphazee-web@sha256:' + '2' * 64, 'backward_compatible_heads': []}
 
 
 class ReleaseTransaction(unittest.TestCase):
@@ -273,7 +273,7 @@ class ReleaseTransaction(unittest.TestCase):
 
 class Validation(unittest.TestCase):
     def test_mutable_foreign_or_malformed_images_rejected(self):
-        for image in ['ghcr.io/syednajam01/alphazee-api:latest', 'ghcr.io/attacker/api@sha256:' + '1' * 64, '$(whoami)']:
+        for image in ['ghcr.io/syydnajam/alphazee-api:latest', 'ghcr.io/attacker/api@sha256:' + '1' * 64, '$(whoami)']:
             with self.subTest(image=image), self.assertRaises(deploy.DeploymentError):
                 deploy.validate_manifest(dict(manifest(), api=image))
 
