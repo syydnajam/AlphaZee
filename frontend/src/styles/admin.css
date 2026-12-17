@@ -113,7 +113,7 @@ body.admin-body-lock {
   overflow-y: auto !important;
   overflow-x: hidden !important;
   -webkit-overflow-scrolling: touch !important;
-  touch-action: pan-y !important;
+  touch-action: pan-y pinch-zoom !important;
   overscroll-behavior: contain !important;
   padding: 24px;
   scrollbar-width: none !important;
@@ -343,6 +343,26 @@ body.admin-body-lock {
   font-size: 0.875rem;
   line-height: 1.4;
   transition: border-color 150ms var(--admin-ease);
+}
+/* Prevent iOS Safari / mobile auto-zoom on focus (requires >= 16px computed font-size) */
+@media (pointer: coarse), (max-width: 760px) {
+  #admin-modal input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .admin-page input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .admin-settings-container input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  #admin-modal select,
+  .admin-page select,
+  .admin-settings-container select,
+  #admin-modal textarea,
+  .admin-page textarea,
+  .admin-settings-container textarea,
+  .admin-input,
+  .media-rename-input {
+    font-size: 16px !important;
+  }
+  .media-rename-input {
+    min-height: 36px;
+    height: auto;
+  }
 }
 #admin-modal input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
 .admin-page input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
@@ -740,7 +760,7 @@ body.admin-body-lock {
     overflow-y: auto !important;
     overflow-x: hidden !important;
     -webkit-overflow-scrolling: touch !important;
-    touch-action: pan-y !important;
+    touch-action: pan-y pinch-zoom !important;
     overscroll-behavior-y: contain !important;
     scrollbar-width: none !important;
     -ms-overflow-style: none !important;
