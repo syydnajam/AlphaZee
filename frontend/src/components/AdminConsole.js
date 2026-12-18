@@ -1,6 +1,6 @@
 import { createOverlay } from '../utils/overlay.js';
 import { createBrandLogo } from './BrandLogo.js';
-import { adminPath, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
+import { adminPath, customerDetailId, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
 import {
   fetchAdminOverview,
   fetchAdminInventory,
@@ -64,6 +64,7 @@ import { renderBusinessExpenses } from './admin/BusinessExpenses.js';
 import { renderFinancialReports } from './admin/FinancialReports.js';
 import { createStoreSettingsComponent } from './admin/StoreSettings.js';
 import { mountCustomersDirectory } from './admin/CustomersDirectory.js';
+import { mountCustomerDetailPage } from './admin/CustomerDetailPage.js';
 
 export function createAdminConsoleModal({ page = false, initialTab = 'overview', onNavigate = () => {}, onNavigatePath = null } = {}) {
   const modal = document.createElement('div');
@@ -567,12 +568,20 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const tab = btn.getAttribute('data-tab');
       const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
       const onSupplierSubroute = tab === 'suppliers' && Boolean(supplierLedgerHandle(pathname) || supplierDetailHandle(pathname));
-      if (tab === activeTab && !onSupplierSubroute) return;
+      const onCustomerSubroute = tab === 'customers' && Boolean(customerDetailId(pathname));
+      if (tab === activeTab && !onSupplierSubroute && !onCustomerSubroute) return;
       if (page) { if (canLeave()) onNavigate(tab); return; }
       if (onSupplierSubroute) {
         if (!canLeave()) return;
         dirty = false;
         navigatePath(adminPath('suppliers'));
+        loadActiveTabData();
+        return;
+      }
+      if (onCustomerSubroute) {
+        if (!canLeave()) return;
+        dirty = false;
+        navigatePath(adminPath('customers'));
         loadActiveTabData();
         return;
       }
@@ -786,19 +795,46 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       } else if (activeTab === 'orders') {
         await renderOrdersTab(contentArea, view);
       } else if (activeTab === 'customers') {
-        customersView = mountCustomersDirectory(contentArea, {
-          isCurrent: () => view === viewGeneration && authenticated,
-          onOpenOrder: (_orderId, orderNumber) => {
-            ordersSearch = orderNumber || '';
-            ordersStatus = '';
-            ordersPage = 1;
-            if (page) {
-              onNavigate('orders');
-            } else {
-              selectTab('orders', { checkDirty: false });
-            }
-          },
-        });
+        const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
+        const custId = customerDetailId(pathname);
+        const openOrder = (_orderId, orderNumber) => {
+          ordersSearch = orderNumber || '';
+          ordersStatus = '';
+          ordersPage = 1;
+          if (page) {
+            onNavigate('orders');
+          } else {
+            selectTab('orders', { checkDirty: false });
+          }
+        };
+        if (custId) {
+          customersView = mountCustomerDetailPage(contentArea, custId, {
+            isCurrent: () => view === viewGeneration && authenticated,
+            setDirty: value => { if (view === viewGeneration) dirty = value; },
+            canLeave,
+            onBackToCustomers: () => {
+              if (!canLeave()) return;
+              dirty = false;
+              navigatePath(adminPath('customers'));
+              loadActiveTabData();
+            },
+            onOpenOrder: openOrder,
+            onNavigatePath: path => navigatePath(path),
+            showAlert: message => showSessionMessage(message),
+          });
+        } else {
+          customersView = mountCustomersDirectory(contentArea, {
+            isCurrent: () => view === viewGeneration && authenticated,
+            onOpenOrder: openOrder,
+            onSelectCustomer: customerId => {
+              if (!customerId) return;
+              navigatePath(adminPath(`customers/${encodeURIComponent(customerId)}`));
+              loadActiveTabData();
+            },
+            onNavigatePath: path => navigatePath(path),
+            showAlert: message => showSessionMessage(message),
+          });
+        }
       } else if (activeTab === 'inventory') {
         await renderInventoryTab(contentArea, view);
       } else if (activeTab === 'coupons') {

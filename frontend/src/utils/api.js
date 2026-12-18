@@ -615,6 +615,11 @@ export async function fetchAdminCustomers({
   cityZone = null,
   riskFlag = null,
   repeatOnly = false,
+  sort = null,
+  codBlocked = null,
+  hasRto = null,
+  marketingOptIn = null,
+  tag = null,
   page = 1,
   pageSize = 25,
 } = {}) {
@@ -623,9 +628,21 @@ export async function fetchAdminCustomers({
   if (cityZone && cityZone !== 'all') query.set('city_zone', cityZone);
   if (riskFlag && riskFlag !== 'all') query.set('risk_flag', riskFlag);
   if (repeatOnly) query.set('repeat_only', 'true');
+  if (sort && String(sort).trim()) query.set('sort', String(sort).trim());
+  if (codBlocked === true || codBlocked === 'true') query.set('cod_blocked', 'true');
+  else if (codBlocked === false || codBlocked === 'false') query.set('cod_blocked', 'false');
+  if (hasRto === true || hasRto === 'true') query.set('has_rto', 'true');
+  else if (hasRto === false || hasRto === 'false') query.set('has_rto', 'false');
+  if (marketingOptIn === true || marketingOptIn === 'true') query.set('marketing_opt_in', 'true');
+  else if (marketingOptIn === false || marketingOptIn === 'false') query.set('marketing_opt_in', 'false');
+  if (tag && String(tag).trim() && tag !== 'all') query.set('tag', String(tag).trim());
   query.set('page', String(page));
   query.set('page_size', String(pageSize));
   return request(`/admin/customers?${query.toString()}`);
+}
+
+export async function fetchAdminCustomerTags() {
+  return request('/admin/customers/tags');
 }
 
 export async function fetchAdminCustomerDetail(customerId) {
@@ -635,6 +652,27 @@ export async function fetchAdminCustomerDetail(customerId) {
 export async function updateAdminCustomer(customerId, payload) {
   return request(`/admin/customers/${encodeURIComponent(customerId)}`, {
     method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminCustomerEvents(customerId, { page = 1, pageSize = 50 } = {}) {
+  const query = new URLSearchParams();
+  query.set('page', String(page));
+  query.set('page_size', String(pageSize));
+  return request(`/admin/customers/${encodeURIComponent(customerId)}/events?${query.toString()}`);
+}
+
+export async function createAdminCustomerEvent(customerId, payload) {
+  return request(`/admin/customers/${encodeURIComponent(customerId)}/events`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminCustomerAddress(customerId, addressId, payload) {
+  return request(`/admin/customers/${encodeURIComponent(customerId)}/addresses/${encodeURIComponent(addressId)}`, {
+    method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }

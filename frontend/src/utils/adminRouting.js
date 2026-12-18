@@ -37,11 +37,13 @@ export function adminSection(pathname, hostname) {
       : path;
     if (normalized === '' || normalized === '/') return 'overview';
     if (/^\/suppliers\/[^/]+(?:\/ledger)?$/.test(normalized)) return 'suppliers';
+    if (/^\/customers\/[^/]+$/.test(normalized)) return 'customers';
     const section = normalized.slice(1);
     return ADMIN_SECTIONS.has(section) ? section : 'not-found';
   }
   if (path === '/admin') return 'overview';
   if (/^\/admin\/suppliers\/[^/]+(?:\/ledger)?$/.test(path)) return 'suppliers';
+  if (/^\/admin\/customers\/[^/]+$/.test(path)) return 'customers';
   const section = path.slice('/admin/'.length);
   return path.startsWith('/admin/') && ADMIN_SECTIONS.has(section) ? section : 'not-found';
 }
@@ -68,6 +70,19 @@ export function supplierLedgerHandle(pathname, hostname) {
     ? raw.match(/^(?:\/admin)?\/suppliers\/([^/]+)\/ledger$/)
     : raw.match(/^\/admin\/suppliers\/([^/]+)\/ledger$/);
   return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function customerDetailId(pathname, hostname) {
+  const raw = String(pathname || '').replace(/\/+$/, '');
+  const match = isAdminSubdomain(hostname)
+    ? raw.match(/^(?:\/admin)?\/customers\/([^/]+)$/)
+    : raw.match(/^\/admin\/customers\/([^/]+)$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
 }
 
 export function storefrontHomeUrl(locationObj) {

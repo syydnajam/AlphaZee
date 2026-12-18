@@ -5,6 +5,7 @@ import {
   adminBasePath,
   adminPath,
   adminSection,
+  customerDetailId,
   normalizeAdminSubdomainPath,
   supplierDetailHandle,
   supplierLedgerHandle,
@@ -46,6 +47,8 @@ test('adminSection resolves root-level and legacy /admin paths on admin subdomai
   assert.equal(adminSection('/suppliers/vendor-1/ledger', 'admin.alphazee.tech'), 'suppliers');
   assert.equal(adminSection('/suppliers/vendor-1', 'admin.alphazee.tech'), 'suppliers');
   assert.equal(adminSection('/admin/suppliers/vendor-1', 'admin.alphazee.tech'), 'suppliers');
+  assert.equal(adminSection('/customers/cust-42', 'admin.alphazee.tech'), 'customers');
+  assert.equal(adminSection('/admin/customers/cust-42', 'admin.alphazee.tech'), 'customers');
   assert.equal(adminSection('/admin', 'admin.alphazee.tech'), 'overview');
   assert.equal(adminSection('/admin/orders', 'admin.alphazee.tech'), 'orders');
   assert.equal(adminSection('/unknown-page', 'admin.alphazee.tech'), 'not-found');
@@ -54,6 +57,8 @@ test('adminSection resolves root-level and legacy /admin paths on admin subdomai
   assert.equal(adminSection('/admin', 'localhost'), 'overview');
   assert.equal(adminSection('/admin/orders', 'localhost'), 'orders');
   assert.equal(adminSection('/admin/suppliers/vendor-1', 'localhost'), 'suppliers');
+  assert.equal(adminSection('/admin/customers/cust-42', 'localhost'), 'customers');
+  assert.equal(adminSection('/customers/cust-42', 'localhost'), 'not-found');
   assert.equal(adminSection('/orders', 'localhost'), 'not-found');
 });
 
@@ -79,6 +84,15 @@ test('supplierLedgerHandle extracts decoded handle in both routing modes', () =>
   assert.equal(supplierLedgerHandle('/admin/suppliers/silk%20mill/ledger', 'admin.alphazee.tech'), 'silk mill');
   assert.equal(supplierLedgerHandle('/admin/suppliers/silk%20mill/ledger', 'localhost'), 'silk mill');
   assert.equal(supplierLedgerHandle('/suppliers/silk%20mill/ledger', 'localhost'), null);
+});
+
+test('customerDetailId extracts decoded ID in both routing modes', () => {
+  assert.equal(customerDetailId('/customers/cust%2042', 'admin.alphazee.tech'), 'cust 42');
+  assert.equal(customerDetailId('/admin/customers/cust%2042', 'admin.alphazee.tech'), 'cust 42');
+  assert.equal(customerDetailId('/admin/customers/cust%2042', 'localhost'), 'cust 42');
+  assert.equal(customerDetailId('/customers/cust%2042', 'localhost'), null);
+  assert.equal(customerDetailId('/customers', 'admin.alphazee.tech'), null);
+  assert.equal(customerDetailId('/admin/customers', 'localhost'), null);
 });
 
 test('storefrontHomeUrl links back to root storefront from admin subdomain', () => {
