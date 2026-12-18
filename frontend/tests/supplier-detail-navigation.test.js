@@ -97,7 +97,7 @@ test('CatalogWorkspace pre-links vendor and renders Back to <returnLabel> when c
 
   const vendorRadio = container.querySelector('#source-vendor');
   assert.ok(vendorRadio, 'vendor_managed radio should be rendered');
-  assert.ok(vendorRadio.checked === true || vendorRadio.getAttribute('checked') !== null, 'vendor_managed radio should be checked');
+  assert.ok(vendorRadio.checked === true || vendorRadio.checked === '', 'vendor_managed radio should be checked');
 
   const vendorSelect = container.querySelector('#catalog-vendor-id');
   assert.ok(vendorSelect, 'vendor select should be rendered');
