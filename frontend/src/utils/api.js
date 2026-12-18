@@ -809,6 +809,29 @@ export async function quickProvisionAdminSupplier(payload) {
 }
 
 /**
+ * Fetch dedicated supplier details by username or slug.
+ * @param {string} handle
+ * @returns {Promise<Object>}
+ */
+export async function fetchAdminSupplierByHandle(handle) {
+  return request(`/admin/suppliers/by-handle/${encodeURIComponent(handle)}`);
+}
+
+/**
+ * Update supplier profile and business info.
+ * @param {string} supplierId
+ * @param {Object} payload
+ * @returns {Promise<Object>}
+ */
+export async function updateAdminSupplier(supplierId, payload) {
+  return request(`/admin/suppliers/${encodeURIComponent(supplierId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
  * Fetch dedicated supplier statement and ledger by username or slug.
  * @param {string} handle
  * @param {Object} [options]
@@ -1479,6 +1502,16 @@ export async function toggleVendorUserStatus(vendorUserId, isActive) {
   return request(`/admin/vendor-users/${vendorUserId}/toggle-status`, {
     method: 'POST',
     body: JSON.stringify({ is_active: isActive }),
+  });
+}
+
+/**
+ * Revoke all active sessions for a vendor user account.
+ * @param {string} vendorUserId UUID
+ */
+export async function revokeVendorUserSessions(vendorUserId) {
+  return request(`/admin/vendor-users/${encodeURIComponent(vendorUserId)}/revoke-sessions`, {
+    method: 'POST',
   });
 }
 

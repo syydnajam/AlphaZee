@@ -36,12 +36,12 @@ export function adminSection(pathname, hostname) {
       ? path.slice('/admin'.length)
       : path;
     if (normalized === '' || normalized === '/') return 'overview';
-    if (/^\/suppliers\/[^/]+\/ledger$/.test(normalized)) return 'suppliers';
+    if (/^\/suppliers\/[^/]+(?:\/ledger)?$/.test(normalized)) return 'suppliers';
     const section = normalized.slice(1);
     return ADMIN_SECTIONS.has(section) ? section : 'not-found';
   }
   if (path === '/admin') return 'overview';
-  if (/^\/admin\/suppliers\/[^/]+\/ledger$/.test(path)) return 'suppliers';
+  if (/^\/admin\/suppliers\/[^/]+(?:\/ledger)?$/.test(path)) return 'suppliers';
   const section = path.slice('/admin/'.length);
   return path.startsWith('/admin/') && ADMIN_SECTIONS.has(section) ? section : 'not-found';
 }
@@ -52,6 +52,14 @@ export function normalizeAdminSubdomainPath(pathname, search = '', hostname) {
   if (raw === '/admin' || raw === '/admin/') return `/${search || ''}`;
   if (raw.startsWith('/admin/')) return `${raw.slice('/admin'.length)}${search || ''}`;
   return null;
+}
+
+export function supplierDetailHandle(pathname, hostname) {
+  const raw = String(pathname || '').replace(/\/+$/, '');
+  const match = isAdminSubdomain(hostname)
+    ? raw.match(/^(?:\/admin)?\/suppliers\/([^/]+)$/)
+    : raw.match(/^\/admin\/suppliers\/([^/]+)$/);
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 export function supplierLedgerHandle(pathname, hostname) {
@@ -70,4 +78,14 @@ export function storefrontHomeUrl(locationObj) {
   const rootHost = host.slice('admin.'.length);
   const port = loc?.port ? `:${loc.port}` : '';
   return `${protocol}//${rootHost}${port}/`;
+}
+
+export function vendorPortalUrl(locationObj) {
+  const loc = locationObj || (typeof window !== 'undefined' ? window.location : null);
+  const host = currentHostname(loc?.hostname);
+  if (!isAdminSubdomain(host)) return '/vendor';
+  const protocol = loc?.protocol || 'https:';
+  const rootHost = host.slice('admin.'.length);
+  const port = loc?.port ? `:${loc.port}` : '';
+  return `${protocol}//vendor.${rootHost}${port}`;
 }
