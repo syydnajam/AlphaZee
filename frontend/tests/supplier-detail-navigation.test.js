@@ -97,7 +97,7 @@ test('CatalogWorkspace pre-links vendor and renders Back to <returnLabel> when c
 
   const vendorRadio = container.querySelector('#source-vendor');
   assert.ok(vendorRadio, 'vendor_managed radio should be rendered');
-  assert.ok(vendorRadio.checked === true || vendorRadio.hasAttribute('checked'), 'vendor_managed radio should be checked');
+  assert.ok(vendorRadio.checked === true || vendorRadio.getAttribute('checked') !== null, 'vendor_managed radio should be checked');
 
   const vendorSelect = container.querySelector('#catalog-vendor-id');
   assert.ok(vendorSelect, 'vendor select should be rendered');
@@ -213,9 +213,9 @@ test('AdminConsole supplier rows/cards are clickable, stopPropagation on action 
   await flush();
 
   const row = modal.element.querySelector('.sup-row-clickable');
-  const card = modal.element.querySelector('.sup-card-mobile.is-clickable');
+  const card = modal.element.querySelector('.sup-card-mobile');
   assert.ok(row, 'Desktop supplier row should have sup-row-clickable');
-  assert.ok(card, 'Mobile supplier card should have is-clickable');
+  assert.ok(card && card.className.includes('is-clickable'), 'Mobile supplier card should have is-clickable');
   assert.equal(row.getAttribute('role'), 'button');
   assert.equal(row.getAttribute('tabindex'), '0');
   assert.equal(row.getAttribute('data-handle'), 'silk-mill');
