@@ -101,7 +101,8 @@ test('CatalogWorkspace pre-links vendor and renders Back to <returnLabel> when c
 
   const vendorSelect = container.querySelector('#catalog-vendor-id');
   assert.ok(vendorSelect, 'vendor select should be rendered');
-  assert.equal(vendorSelect.value, '77');
+  const selectedOpt = vendorSelect.querySelectorAll('option').find(o => o.value === '77' && (o.selected === true || o.selected === ''));
+  assert.ok(selectedOpt, 'vendor option 77 should be selected');
 
   const returnBtn = container.querySelector('#catalog-return-caller');
   assert.ok(returnBtn, 'Back to caller button should be rendered');
