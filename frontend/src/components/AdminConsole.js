@@ -1,6 +1,6 @@
 import { createOverlay } from '../utils/overlay.js';
 import { createBrandLogo } from './BrandLogo.js';
-import { adminPath, storefrontHomeUrl, supplierLedgerHandle } from '../utils/adminRouting.js';
+import { adminPath, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
 import {
   fetchAdminOverview,
   fetchAdminInventory,
@@ -58,13 +58,14 @@ import { mountCatalogSection } from './admin/CatalogWorkspace.js';
 import { mountStockHolds } from './admin/StockHolds.js';
 import {orderEvidence, returnEvidence, mountFundsReview, mountAccessRecovery} from './admin/OrderEvidence.js';
 import { createSupplierFinanceView } from './admin/SupplierFinance.js';
+import { renderSupplierDetailPage } from './admin/SupplierDetailPage.js';
 import { createVendorUsersModal } from './admin/VendorUsersModal.js';
 import { renderBusinessExpenses } from './admin/BusinessExpenses.js';
 import { renderFinancialReports } from './admin/FinancialReports.js';
 import { createStoreSettingsComponent } from './admin/StoreSettings.js';
 import { mountCustomersDirectory } from './admin/CustomersDirectory.js';
 
-export function createAdminConsoleModal({ page = false, initialTab = 'overview', onNavigate = () => {} } = {}) {
+export function createAdminConsoleModal({ page = false, initialTab = 'overview', onNavigate = () => {}, onNavigatePath = null } = {}) {
   const modal = document.createElement('div');
   modal.className = page ? 'admin-page' : 'modal-container';
   modal.id = 'admin-modal';
@@ -79,7 +80,17 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   let viewGeneration = 0;
   let catalogView = null;
   let customersView = null;
+  let supplierDetailView = null;
+  let pendingCatalogOptions = null;
   let stockHoldViews = [];
+
+  function navigatePath(path) {
+    if (typeof onNavigatePath === 'function') {
+      onNavigatePath(path);
+    } else if (typeof window !== 'undefined' && window.history?.pushState) {
+      window.history.pushState({}, '', path);
+    }
+  }
   let dispatchOpener = null;
   let remitOpener = null;
   let ordersPage = 1, ordersStatus = '', ordersSearch = '', returnsStatus = '';
@@ -554,8 +565,17 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   tabBtns.forEach(btn => {
     btn.addEventListener('click', () => {
       const tab = btn.getAttribute('data-tab');
-      if (tab === activeTab) return;
+      const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
+      const onSupplierSubroute = tab === 'suppliers' && Boolean(supplierLedgerHandle(pathname) || supplierDetailHandle(pathname));
+      if (tab === activeTab && !onSupplierSubroute) return;
       if (page) { if (canLeave()) onNavigate(tab); return; }
+      if (onSupplierSubroute) {
+        if (!canLeave()) return;
+        dirty = false;
+        navigatePath(adminPath('suppliers'));
+        loadActiveTabData();
+        return;
+      }
       activeTab = tab;
 
       tabBtns.forEach(b => {
@@ -756,6 +776,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     stockHoldViews.forEach(v => v.destroy()); stockHoldViews = [];
     catalogView?.destroy(); catalogView = null;
     customersView?.destroy(); customersView = null;
+    supplierDetailView?.destroy?.(); supplierDetailView = null;
     dirty = false;
     contentArea.innerHTML = '<div style="text-align: center; color: rgba(255, 255, 255, 0.5); padding: 40px 0;">Loading data...</div>';
 
@@ -793,7 +814,10 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       } else if (activeTab === 'settings') {
         await renderSettingsTab(contentArea, view);
       } else if (['products', 'collections', 'media', 'hero'].includes(activeTab)) {
+        const catalogOpts = activeTab === 'products' && pendingCatalogOptions ? pendingCatalogOptions : {};
+        pendingCatalogOptions = null;
         catalogView = mountCatalogSection(activeTab, contentArea, {
+          ...catalogOpts,
           isCurrent: () => view === viewGeneration && authenticated,
           setDirty: value => { if (view === viewGeneration) dirty = value; },
           canLeave,
@@ -2000,7 +2024,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         const pct = c.usage_limit ? Math.min(100, Math.round((c.times_used / c.usage_limit) * 100)) : null;
 
         return `
-          <tr>
+          <tr class="sup-row-clickable" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
             <td>
               <button type="button" class="cpn-code-badge btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Click to copy voucher code" aria-label="Copy voucher code ${escapeHtml(c.code)}" title="Copy voucher code">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
@@ -2675,6 +2699,10 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                 <span>Suppliers</span>
               </button>
+              <button type="button" class="sup-btn-back" id="btn-back-to-supplier-detail" data-tooltip="Open Supplier Detail Page" title="Supplier Detail" aria-label="Supplier Detail">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                <span>Supplier Detail</span>
+              </button>
               <div class="sup-ledger-title-group">
                 <h2 class="sup-ledger-title">${escapeHtml(supplier.name)}</h2>
                 <span class="sup-ledger-handle">@${escapeHtml(supplier.portal_username || supplier.slug)}</span>
@@ -2732,9 +2760,12 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       `;
 
       container.querySelector('#btn-back-to-suppliers')?.addEventListener('click', () => {
-        if (typeof window !== 'undefined' && window.history?.pushState) {
-          window.history.pushState({}, '', adminPath('suppliers'));
-        }
+        navigatePath(adminPath('suppliers'));
+        renderSuppliersTab(container, viewGeneration);
+      });
+      container.querySelector('#btn-back-to-supplier-detail')?.addEventListener('click', () => {
+        const detailTarget = supplier.portal_username || supplier.slug || handle;
+        navigatePath(adminPath(`suppliers/${encodeURIComponent(detailTarget)}`));
         renderSuppliersTab(container, viewGeneration);
       });
 
@@ -2743,10 +2774,16 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       container.innerHTML = `
         <div class="sup-ledger-workspace">
           <div class="sup-ledger-header">
-            <button type="button" class="sup-btn-back" id="btn-back-to-suppliers" title="Back to Suppliers">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-              <span>Back to Suppliers</span>
-            </button>
+            <div class="sup-ledger-nav">
+              <button type="button" class="sup-btn-back" id="btn-back-to-suppliers" title="Back to Suppliers">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+                <span>Back to Suppliers</span>
+              </button>
+              <button type="button" class="sup-btn-back" id="btn-back-to-supplier-detail" title="Supplier Detail">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                <span>Supplier Detail</span>
+              </button>
+            </div>
           </div>
           <div class="sup-empty-state" style="padding: 40px; text-align: center; color: #F87171;" role="alert">
             <p>Failed to load financial ledger for <strong>${escapeHtml(handle)}</strong>: ${escapeHtml(err.message || 'Supplier not found')}</p>
@@ -2754,20 +2791,76 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         </div>
       `;
       container.querySelector('#btn-back-to-suppliers')?.addEventListener('click', () => {
-        if (typeof window !== 'undefined' && window.history?.pushState) {
-          window.history.pushState({}, '', adminPath('suppliers'));
-        }
+        navigatePath(adminPath('suppliers'));
+        renderSuppliersTab(container, viewGeneration);
+      });
+      container.querySelector('#btn-back-to-supplier-detail')?.addEventListener('click', () => {
+        navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}`));
         renderSuppliersTab(container, viewGeneration);
       });
     }
   }
 
+  function openSupplierProductEditor({ productId, createForVendor, returnLabel, onReturn } = {}, fallbackHandle = '') {
+    const targetHandle = createForVendor?.portal_username || createForVendor?.slug || fallbackHandle;
+    const wrappedOnReturn = () => {
+      if (typeof onReturn === 'function') {
+        onReturn();
+      }
+      if (targetHandle) {
+        const targetPath = adminPath(`suppliers/${encodeURIComponent(targetHandle)}`);
+        const currentPathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
+        if (currentPathname !== targetPath) {
+          navigatePath(targetPath);
+        }
+      }
+      selectTab('suppliers', { checkDirty: false });
+    };
+    pendingCatalogOptions = {
+      initialProductId: productId || null,
+      createForVendor: createForVendor || null,
+      returnLabel: returnLabel || null,
+      onReturn: wrappedOnReturn,
+    };
+    if (page) {
+      onNavigate('products');
+    } else {
+      selectTab('products', { checkDirty: false });
+    }
+  }
+
   async function renderSuppliersTab(container, view) {
+    supplierDetailView?.destroy?.();
+    supplierDetailView = null;
     const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
     const ledgerHandle = supplierLedgerHandle(pathname);
     if (ledgerHandle) {
       const handle = ledgerHandle;
       await renderDedicatedSupplierLedger(container, view, handle);
+      return;
+    }
+    const detailHandle = supplierDetailHandle(pathname);
+    if (detailHandle) {
+      supplierDetailView = renderSupplierDetailPage(container, detailHandle, {
+        isCurrent: () => view === viewGeneration && authenticated,
+        setDirty: value => { if (view === viewGeneration) dirty = value; },
+        canLeave,
+        onBackToSuppliers: () => {
+          dirty = false;
+          navigatePath(adminPath('suppliers'));
+          renderSuppliersTab(container, viewGeneration);
+        },
+        onOpenLedger: targetHandle => {
+          const handle = targetHandle || detailHandle;
+          navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}/ledger`));
+          renderSuppliersTab(container, viewGeneration);
+        },
+        onOpenProductEditor: options => openSupplierProductEditor(options, detailHandle),
+        onNavigatePath: path => navigatePath(path),
+        showSessionMessage,
+        formatPkr,
+        parseCatalogPkr,
+      });
       return;
     }
 
@@ -2906,7 +2999,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             : `<span class="badge sup-badge-suspended" data-tooltip="Suspended">Suspended</span>`);
 
         return `
-          <tr>
+          <tr class="sup-row-clickable" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
             <td>
               <div class="sup-entity-cell">
                 <div class="sup-avatar">${initial}</div>
@@ -2967,7 +3060,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             : `<span class="badge sup-badge-suspended">Suspended</span>`);
 
         return `
-          <div class="sup-card-mobile">
+          <div class="sup-card-mobile is-clickable" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
             <div class="sup-card-mobile-top">
               <div class="sup-entity-cell">
                 <div class="sup-avatar">${initial}</div>
@@ -3027,18 +3120,40 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         <div class="sup-cards-mobile">${cardsHtml}</div>
       `;
 
+      const openSupplierDetail = handle => {
+        if (!handle) return;
+        navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}`));
+        renderSuppliersTab(container, viewGeneration);
+      };
+
+      listEl.querySelectorAll('.sup-row-clickable, .sup-card-mobile.is-clickable').forEach(row => {
+        row.addEventListener('click', () => {
+          openSupplierDetail(row.getAttribute('data-handle'));
+        });
+        row.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          if (event.target?.closest?.('a, button')) return;
+          event.preventDefault();
+          openSupplierDetail(row.getAttribute('data-handle'));
+        });
+      });
+
+      listEl.querySelectorAll('.sup-whatsapp-btn').forEach(link => {
+        link.addEventListener('click', event => event.stopPropagation());
+      });
+
       listEl.querySelectorAll('.sup-btn-ledger').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', event => {
+          event.stopPropagation();
           const handle = btn.getAttribute('data-handle');
-          if (typeof window !== 'undefined' && window.history?.pushState) {
-            window.history.pushState({}, '', adminPath(`suppliers/${encodeURIComponent(handle)}/ledger`));
-          }
+          navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}/ledger`));
           renderSuppliersTab(container, viewGeneration);
         });
       });
 
       listEl.querySelectorAll('.btn-manage-stock-users').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', event => {
+          event.stopPropagation();
           const supId = btn.getAttribute('data-supplier-id');
           const sup = suppliers.find(s => String(s.id) === String(supId));
           if (sup) {
@@ -3384,6 +3499,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       stockHoldViews.forEach(v => v.destroy()); stockHoldViews = [];
       catalogView?.destroy(); catalogView = null;
       customersView?.destroy(); customersView = null;
+      supplierDetailView?.destroy?.(); supplierDetailView = null;
       close(); unsubscribeSession();
       document.removeEventListener('keydown', pageKeyDown);
       if (page) window.removeEventListener('beforeunload', beforeUnload);

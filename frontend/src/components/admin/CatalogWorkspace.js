@@ -921,7 +921,11 @@ export function mountCatalogSection(section, container, context) {
     ]);
     if (!current()) return;
     const activeVendors = (supData?.suppliers || []).filter(s => s.status === 'active' && s.supplier_type !== 'alphazee_internal');
-    const vendorOptions = activeVendors.map(v => `<option value="${esc(v.id)}" ${String(product.vendor_id || '') === String(v.id) ? 'selected' : ''}>${esc(v.name)} (${esc(v.slug)})</option>`).join('');
+    const vendorsForSelect = [...activeVendors];
+    if (context.createForVendor && String(product.vendor_id || '') === String(context.createForVendor.id) && !vendorsForSelect.some(v => String(v.id) === String(context.createForVendor.id))) {
+      vendorsForSelect.unshift(context.createForVendor);
+    }
+    const vendorOptions = vendorsForSelect.map(v => `<option value="${esc(v.id)}" ${String(product.vendor_id || '') === String(v.id) ? 'selected' : ''}>${esc(v.name)} (${esc(v.slug || v.id)})</option>`).join('');
 
     currentProduct = product; links = (product.media || []).map(link => ({ ...link, asset_id: link.asset.id }));
     context.setDirty(false);
@@ -958,6 +962,11 @@ export function mountCatalogSection(section, container, context) {
               <polyline points="12 19 5 12 12 5"></polyline>
             </svg>
           </button>
+          ${typeof context.onReturn === 'function' ? `
+            <button type="button" class="btn-action-pill" id="catalog-return-caller" title="Back to ${esc(context.returnLabel || 'previous view')}" aria-label="Back to ${esc(context.returnLabel || 'previous view')}">
+              ← Back to ${esc(context.returnLabel || 'Supplier')}
+            </button>
+          ` : ''}
           <div class="draft-title-block">
             <h2 class="draft-page-title" title="${esc(displayTitle)}">${esc(displayTitle)}</h2>
             <div class="draft-meta-tags">
@@ -1249,6 +1258,9 @@ export function mountCatalogSection(section, container, context) {
     sourceAlphazee?.addEventListener('change', updateVendorVisibility);
     sourceVendor?.addEventListener('change', updateVendorVisibility);
     bind('#catalog-back-products', () => { if (context.canLeave()) action(products); });
+    if (typeof context.onReturn === 'function') {
+      bind('#catalog-return-caller', () => { if (context.canLeave()) context.onReturn(); });
+    }
     bind('#catalog-reload-product', () => { if (context.canLeave()) action(() => api.fetchOwnerProduct(product.id), p => editProduct(p)); });
 
     container.querySelectorAll('.color-group-card').forEach(wireColorGroup);
@@ -3307,6 +3319,26 @@ export function mountCatalogSection(section, container, context) {
     bind('#catalog-reload-hero', () => action(heroPlaylist));
   }
 
-  const ready = section === 'products' ? products() : section === 'collections' ? collectionList() : section === 'hero' ? heroPlaylist() : mediaLibrary();
+  async function startProductsSection() {
+    if (context.initialProductId) {
+      const product = await api.fetchOwnerProduct(context.initialProductId);
+      if (!current()) return;
+      await editProduct(product);
+      return;
+    }
+    if (context.createForVendor) {
+      const product = await api.createOwnerProduct();
+      if (!current()) return;
+      await editProduct({
+        ...product,
+        stock_management_source: 'vendor_managed',
+        vendor_id: context.createForVendor.id,
+      });
+      return;
+    }
+    await products();
+  }
+
+  const ready = section === 'products' ? startProductsSection() : section === 'collections' ? collectionList() : section === 'hero' ? heroPlaylist() : mediaLibrary();
   return { ready, destroy() { alive = false; stockViews.forEach(v => v.destroy()); controllers.forEach(c => c.abort()); } };
 }
