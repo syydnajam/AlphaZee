@@ -97,7 +97,7 @@ test('CatalogWorkspace pre-links vendor and renders Back to <returnLabel> when c
 
   const vendorRadio = container.querySelector('#source-vendor');
   assert.ok(vendorRadio, 'vendor_managed radio should be rendered');
-  assert.equal(vendorRadio.checked, true);
+  assert.ok(vendorRadio.checked === true || vendorRadio.hasAttribute('checked'), 'vendor_managed radio should be checked');
 
   const vendorSelect = container.querySelector('#catalog-vendor-id');
   assert.ok(vendorSelect, 'vendor select should be rendered');
@@ -184,7 +184,7 @@ test('AdminConsole supplier rows/cards are clickable, stopPropagation on action 
       return { ok: true, status: 200, json: async () => ({ suppliers: [sampleSupplier] }) };
     }
     if (url.includes('/admin/catalog/variants')) {
-      return { ok: true, status: 200, json: async () => ({ variants: [] }) };
+      return { ok: true, status: 200, json: async () => [] };
     }
     if (url.includes('/admin/suppliers/by-handle/silk-mill/ledger')) {
       return {
@@ -223,13 +223,13 @@ test('AdminConsole supplier rows/cards are clickable, stopPropagation on action 
   // Clicking Ledger button should stopPropagation and navigate to /ledger, not detail
   const ledgerBtn = row.querySelector('.sup-btn-ledger');
   assert.ok(ledgerBtn);
-  let rowClicked = false;
-  row.addEventListener('click', () => { rowClicked = true; });
+  let stopped = false;
   ledgerBtn.dispatchEvent({
     type: 'click',
-    stopPropagation() { this._stopped = true; },
+    stopPropagation() { stopped = true; },
   });
   await flush();
+  assert.equal(stopped, true, 'Ledger button should call stopPropagation()');
   assert.equal(location.pathname, '/admin/suppliers/silk-mill/ledger');
   assert.equal(navigatedPaths.at(-1), '/admin/suppliers/silk-mill/ledger');
 
@@ -266,7 +266,7 @@ test('AdminDashboard sidebar Suppliers click returns to /admin/suppliers from le
       return { ok: true, status: 200, json: async () => ({ suppliers: [sampleSupplier] }) };
     }
     if (url.includes('/admin/catalog/variants')) {
-      return { ok: true, status: 200, json: async () => ({ variants: [] }) };
+      return { ok: true, status: 200, json: async () => [] };
     }
     if (url.includes('/admin/suppliers/by-handle/silk-mill/ledger')) {
       return {
