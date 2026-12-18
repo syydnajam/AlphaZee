@@ -1,5 +1,6 @@
 """Owner-protected catalog API. No stock writes or public authoring endpoints."""
 from typing import Literal
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
@@ -7,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
 from app.dependencies.auth import require_owner_session
 from app.models.catalog import Product, Collection, Variant
+from app.models.inventory import SupplierVariant
 from app.schemas.owner_catalog import ProductCreate, ProductUpdate, VersionCommand, CollectionCreate, CollectionUpdate, CollectionReorder
 from app.services import owner_catalog as service
 from app.services import cache
@@ -40,6 +42,7 @@ def persist(db, operation, serializer):
 def list_products(db: Session = Depends(get_db), search: str = Query(default='', max_length=200),
                   status: Literal['draft', 'published', 'archived'] | None = None,
                   collection_id: str | None = Query(default=None, max_length=100),
+                  supplier_id: uuid.UUID | None = Query(default=None),
                   page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100)):
     query = select(Product)
     if search.strip():
@@ -56,6 +59,20 @@ def list_products(db: Session = Depends(get_db), search: str = Query(default='',
                 Product.id.in_(
                     select(ProductCollection.product_id).where(ProductCollection.collection_id == collection_id)
                 )
+            )
+        )
+    if supplier_id is not None:
+        query = query.where(
+            or_(
+                Product.vendor_id == supplier_id,
+                Product.id.in_(
+                    select(Variant.product_id)
+                    .join(SupplierVariant, SupplierVariant.variant_id == Variant.id)
+                    .where(
+                        SupplierVariant.supplier_id == supplier_id,
+                        SupplierVariant.active.is_(True),
+                    )
+                ),
             )
         )
     total = db.scalar(select(func.count()).select_from(query.subquery()))

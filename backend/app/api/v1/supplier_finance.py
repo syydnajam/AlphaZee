@@ -59,8 +59,10 @@ def resolve_supplier_by_handle(db: Session, handle: str) -> tuple[Supplier, Opti
     except (ValueError, AttributeError):
         pass
 
-    # 2. Try VendorUser username
+    # 2. Try VendorUser username (active first, then inactive fallback)
     vu = db.scalars(select(VendorUser).where(VendorUser.username == clean_handle.lower(), VendorUser.is_active.is_(True))).first()
+    if not vu:
+        vu = db.scalars(select(VendorUser).where(VendorUser.username == clean_handle.lower())).first()
     if vu:
         sup = db.get(Supplier, vu.vendor_id)
         if sup:

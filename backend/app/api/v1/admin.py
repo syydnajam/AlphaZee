@@ -32,7 +32,7 @@ from app.services.payment_evidence import payment_evidence_response
 from app.queries.stock_rules import holding_predicate
 from app.models.shipments import Shipment, ShipmentAllocation
 from app.models.suppliers import Supplier, UserAccount
-from app.models.vendor_portal import VendorUser
+from app.models.vendor_portal import VendorStockShortage, VendorUser
 from app.queries.inventory import StaleInventoryError, adjust_inventory
 from app.queries.reservations import (
     InsufficientStockError,
@@ -58,6 +58,7 @@ from app.schemas.admin import (
     ShipmentStatusUpdateRequest,
     SupplierCreateRequest,
     SupplierQuickProvisionRequest,
+    SupplierUpdateRequest,
     SupplierListResponse,
     SupplierResponseSchema,
     SupplierVariantAssignRequest,
@@ -727,6 +728,178 @@ def get_admin_overview(db: Session = Depends(get_db)) -> AdminOverviewMetricsRes
     if cache_key is not None:
         cache.set_json(cache_key, result.model_dump(mode="json"), 15)
     return result
+
+
+def _build_supplier_detail_response(
+    db: Session,
+    supplier: Supplier,
+    *,
+    portal_username: Optional[str] = None,
+) -> SupplierResponseSchema:
+    supplier_product_filter = or_(
+        Product.vendor_id == supplier.id,
+        Product.id.in_(
+            select(Variant.product_id)
+            .join(SupplierVariant, SupplierVariant.variant_id == Variant.id)
+            .where(
+                SupplierVariant.supplier_id == supplier.id,
+                SupplierVariant.active.is_(True),
+            )
+        ),
+    )
+    status_rows = db.execute(
+        select(Product.status, func.count(func.distinct(Product.id)))
+        .where(supplier_product_filter)
+        .group_by(Product.status)
+    ).all()
+    status_counts = {row[0]: int(row[1]) for row in status_rows}
+    published_products_count = status_counts.get("published", 0)
+    draft_products_count = status_counts.get("draft", 0)
+    main_products_count = published_products_count + draft_products_count
+
+    total_stock_count = int(
+        db.scalar(
+            select(func.coalesce(func.sum(InventoryBalance.on_hand), 0))
+            .select_from(SupplierVariant)
+            .outerjoin(InventoryBalance, InventoryBalance.supplier_variant_id == SupplierVariant.id)
+            .where(SupplierVariant.supplier_id == supplier.id, SupplierVariant.active.is_(True))
+        )
+        or 0
+    )
+
+    login_rows = db.execute(
+        select(VendorUser.username, VendorUser.is_active)
+        .where(VendorUser.vendor_id == supplier.id)
+        .order_by(VendorUser.created_at.asc())
+    ).all()
+    total_logins_count = len(login_rows)
+    active_logins_count = sum(1 for _, is_active in login_rows if is_active)
+    resolved_username = portal_username
+    if resolved_username is None:
+        resolved_username = next(
+            (uname for uname, is_active in login_rows if is_active),
+            login_rows[0][0] if login_rows else None,
+        )
+
+    open_shortages_count = int(
+        db.scalar(
+            select(func.count(VendorStockShortage.id)).where(
+                VendorStockShortage.vendor_id == supplier.id,
+                VendorStockShortage.status == "open",
+            )
+        )
+        or 0
+    )
+
+    return SupplierResponseSchema(
+        id=supplier.id,
+        name=supplier.name,
+        slug=supplier.slug,
+        status=supplier.status,
+        supplier_type=supplier.supplier_type,
+        whatsapp_number=supplier.whatsapp_number,
+        contact_person=supplier.contact_person,
+        business_type=supplier.business_type,
+        cnic=supplier.cnic,
+        ntn=supplier.ntn,
+        email=supplier.email,
+        warehouse_address=supplier.warehouse_address,
+        city=supplier.city,
+        bank_name=supplier.bank_name,
+        bank_account_title=supplier.bank_account_title,
+        bank_iban=supplier.bank_iban,
+        lead_time_days=supplier.lead_time_days,
+        onboarding_status=supplier.onboarding_status,
+        portal_username=resolved_username,
+        main_products_count=main_products_count,
+        total_stock_count=total_stock_count,
+        notes=supplier.notes,
+        created_at=supplier.created_at,
+        updated_at=supplier.updated_at,
+        published_products_count=published_products_count,
+        draft_products_count=draft_products_count,
+        open_shortages_count=open_shortages_count,
+        active_logins_count=active_logins_count,
+        total_logins_count=total_logins_count,
+    )
+
+
+@router.get(
+    "/suppliers/by-handle/{handle}",
+    response_model=SupplierResponseSchema,
+    summary="Get full supplier detail by UUID, portal username, slug, or name",
+)
+def get_supplier_by_handle_endpoint(
+    handle: str,
+    db: Session = Depends(get_db),
+) -> SupplierResponseSchema:
+    from app.api.v1.supplier_finance import resolve_supplier_by_handle
+
+    supplier, portal_username = resolve_supplier_by_handle(db, handle)
+    return _build_supplier_detail_response(db, supplier, portal_username=portal_username)
+
+
+@router.patch(
+    "/suppliers/{supplier_id}",
+    response_model=SupplierResponseSchema,
+    summary="Update supplier profile, status, or onboarding state",
+)
+def update_supplier_endpoint(
+    supplier_id: uuid.UUID,
+    payload: SupplierUpdateRequest,
+    db: Session = Depends(get_db),
+) -> SupplierResponseSchema:
+    supplier = db.get(Supplier, supplier_id)
+    if not supplier:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Supplier not found.",
+        )
+
+    if (
+        supplier.supplier_type == "alphazee_internal"
+        and "status" in payload.model_fields_set
+        and payload.status != "active"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot deactivate or suspend the internal AlphaZee supplier.",
+        )
+
+    non_nullable_fields = {"name", "status", "onboarding_status", "lead_time_days"}
+    for field_name in payload.model_fields_set:
+        value = getattr(payload, field_name)
+        if field_name in non_nullable_fields:
+            if value is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Field '{field_name}' cannot be null.",
+                )
+            if isinstance(value, str):
+                value = value.strip()
+                if not value or (field_name == "name" and len(value) < 2):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Field '{field_name}' cannot be empty.",
+                    )
+            setattr(supplier, field_name, value)
+        else:
+            if isinstance(value, str):
+                trimmed = value.strip()
+                value = trimmed if trimmed else None
+            setattr(supplier, field_name, value)
+
+    try:
+        db.commit()
+        db.refresh(supplier)
+    except ValueError as err:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(err),
+        ) from err
+
+    return _build_supplier_detail_response(db, supplier)
 
 
 @router.get(

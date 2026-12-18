@@ -53,7 +53,9 @@ class VendorUserResponse(BaseModel):
     username: str
     is_active: bool
     created_at: datetime
+    updated_at: Optional[datetime] = None
     last_login_at: Optional[datetime] = None
+    active_sessions_count: int = 0
 
 
 # --- Vendor Stock Item & Update Schemas ---

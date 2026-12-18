@@ -24,6 +24,20 @@ router = APIRouter(
 )
 
 
+def _vendor_user_to_response(user, *, active_sessions_count: int = 0) -> VendorUserResponse:
+    return VendorUserResponse(
+        id=user.id,
+        user_id=user.user_id,
+        vendor_id=user.vendor_id,
+        username=user.username,
+        is_active=user.is_active,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+        last_login_at=user.last_login_at,
+        active_sessions_count=active_sessions_count,
+    )
+
+
 @router.post(
     "/suppliers/{vendor_id}/users",
     response_model=VendorUserResponse,
@@ -45,15 +59,7 @@ def provision_vendor_user_endpoint(
             allow_short_local=payload.allow_short_local,
         )
         db.commit()
-        return VendorUserResponse(
-            id=user.id,
-            user_id=user.user_id,
-            vendor_id=user.vendor_id,
-            username=user.username,
-            is_active=user.is_active,
-            created_at=user.created_at,
-            last_login_at=user.last_login_at,
-        )
+        return _vendor_user_to_response(user, active_sessions_count=0)
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -70,16 +76,9 @@ def list_vendor_users_endpoint(
     db: Session = Depends(get_db),
 ) -> List[VendorUserResponse]:
     users = vp_service.list_vendor_users(db, vendor_id)
+    session_counts = vp_service.get_active_session_counts(db, [u.id for u in users])
     return [
-        VendorUserResponse(
-            id=u.id,
-            user_id=u.user_id,
-            vendor_id=u.vendor_id,
-            username=u.username,
-            is_active=u.is_active,
-            created_at=u.created_at,
-            last_login_at=u.last_login_at,
-        )
+        _vendor_user_to_response(u, active_sessions_count=session_counts.get(u.id, 0))
         for u in users
     ]
 
@@ -103,15 +102,7 @@ def reset_vendor_password_endpoint(
             allow_short_local=payload.allow_short_local,
         )
         db.commit()
-        return VendorUserResponse(
-            id=user.id,
-            user_id=user.user_id,
-            vendor_id=user.vendor_id,
-            username=user.username,
-            is_active=user.is_active,
-            created_at=user.created_at,
-            last_login_at=user.last_login_at,
-        )
+        return _vendor_user_to_response(user, active_sessions_count=0)
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -135,18 +126,30 @@ def toggle_vendor_user_status_endpoint(
             is_active=payload.is_active,
         )
         db.commit()
-        return VendorUserResponse(
-            id=user.id,
-            user_id=user.user_id,
-            vendor_id=user.vendor_id,
-            username=user.username,
-            is_active=user.is_active,
-            created_at=user.created_at,
-            last_login_at=user.last_login_at,
-        )
+        counts = vp_service.get_active_session_counts(db, [user.id]) if user.is_active else {}
+        return _vendor_user_to_response(user, active_sessions_count=counts.get(user.id, 0))
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post(
+    "/vendor-users/{user_id}/revoke-sessions",
+    response_model=VendorUserResponse,
+    summary="Revoke all active sessions for a vendor user",
+)
+def revoke_vendor_user_sessions_endpoint(
+    user_id: uuid.UUID,
+    principal: OwnerPrincipal = Depends(require_owner_session),
+    db: Session = Depends(get_db),
+) -> VendorUserResponse:
+    try:
+        user = vp_service.revoke_sessions_for_vendor_user(db, vendor_user_id=user_id)
+        db.commit()
+        return _vendor_user_to_response(user, active_sessions_count=0)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.get(

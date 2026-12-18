@@ -11,7 +11,7 @@ from app.models.catalog import Product, Variant
 from app.models.media import MediaAsset, ProductMedia
 from app.models.inventory import InventoryBalance, StockEvent, StockReservation, SupplierVariant
 from app.models.suppliers import Supplier, SupplierMembership, UserAccount
-from app.models.vendor_portal import VendorStockShortage, VendorUser
+from app.models.vendor_portal import VendorSession, VendorStockShortage, VendorUser
 from app.queries.inventory import StaleInventoryError, adjust_inventory, get_active_supplier_variant
 from app.queries.stock_rules import holding_predicate
 from app.services.passwords import hash_password
@@ -158,6 +158,33 @@ def list_vendor_users(db: Session, vendor_id: uuid.UUID) -> List[VendorUser]:
         .order_by(VendorUser.created_at.asc())
     )
     return list(db.scalars(stmt))
+
+
+def get_active_session_counts(db: Session, vendor_user_ids: List[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Return active (non-revoked, unexpired) session counts per vendor_user_id."""
+    if not vendor_user_ids:
+        return {}
+    now = _utcnow()
+    rows = db.execute(
+        select(VendorSession.vendor_user_id, func.count(VendorSession.token_hash))
+        .where(
+            VendorSession.vendor_user_id.in_(vendor_user_ids),
+            VendorSession.revoked_at.is_(None),
+            VendorSession.expires_at > now,
+        )
+        .group_by(VendorSession.vendor_user_id)
+    ).all()
+    return {row[0]: int(row[1]) for row in rows}
+
+
+def revoke_sessions_for_vendor_user(db: Session, vendor_user_id: uuid.UUID) -> VendorUser:
+    """Revoke all active sessions for a vendor user without changing password or active status."""
+    vendor_user = db.get(VendorUser, vendor_user_id)
+    if not vendor_user:
+        raise ValueError("Vendor user not found.")
+    revoke_vendor_user_sessions(db, vendor_user.id)
+    db.flush()
+    return vendor_user
 
 
 # --- Vendor Stock Portal Read & Update Operations ---

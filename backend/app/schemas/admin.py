@@ -104,6 +104,29 @@ class VendorProfileUpdateRequest(BaseModel):
     terms_accepted: bool = Field(default=True)
 
 
+class SupplierUpdateRequest(BaseModel):
+    """Partial update payload for an approved supplier's profile and status."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    status: Optional[Literal["active", "inactive", "suspended"]] = None
+    onboarding_status: Optional[Literal["pending_profile", "active", "suspended"]] = None
+    whatsapp_number: Optional[str] = Field(default=None, max_length=32)
+    contact_person: Optional[str] = Field(default=None, max_length=128)
+    business_type: Optional[str] = Field(default=None, max_length=64)
+    cnic: Optional[str] = Field(default=None, max_length=32)
+    ntn: Optional[str] = Field(default=None, max_length=32)
+    email: Optional[str] = Field(default=None, max_length=128)
+    warehouse_address: Optional[str] = Field(default=None, max_length=500)
+    city: Optional[str] = Field(default=None, max_length=64)
+    bank_name: Optional[str] = Field(default=None, max_length=64)
+    bank_account_title: Optional[str] = Field(default=None, max_length=128)
+    bank_iban: Optional[str] = Field(default=None, max_length=34)
+    lead_time_days: Optional[int] = Field(default=None, ge=0, le=60)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
 class SupplierResponseSchema(BaseModel):
     """Approved supplier details."""
 
@@ -131,6 +154,13 @@ class SupplierResponseSchema(BaseModel):
     main_products_count: int = 0
     total_stock_count: int = 0
     notes: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    published_products_count: int = 0
+    draft_products_count: int = 0
+    open_shortages_count: int = 0
+    active_logins_count: int = 0
+    total_logins_count: int = 0
 
 
 class SupplierListResponse(BaseModel):
