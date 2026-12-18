@@ -27,9 +27,15 @@ function installBrowserEnv(initialPath = '/admin/customers') {
     port: '',
     pathname: initial.pathname,
     search: initial.search,
+    get origin() {
+      return `${this.protocol}//${this.hostname}${this.port ? `:${this.port}` : ''}`;
+    },
+    get href() {
+      return `${this.origin}${this.pathname}${this.search}`;
+    },
   };
   const update = path => {
-    const next = new URL(path, 'http://localhost');
+    const next = new URL(path, location.href);
     location.pathname = next.pathname;
     location.search = next.search;
   };
@@ -293,7 +299,7 @@ test('CustomersDirectory applies sort, new filters, and updates CSV export URL',
   const sortSelect = container.querySelector('#cust-sort-select');
   assert.ok(sortSelect, 'Sort select should render');
   sortSelect.value = 'total_spent';
-  sortSelect.dispatchEvent({ type: 'change' });
+  sortSelect.dispatchEvent({ type: 'change', target: sortSelect });
   await flush();
 
   container.querySelector('#cust-filter-cod-blocked')?.click();
@@ -308,7 +314,7 @@ test('CustomersDirectory applies sort, new filters, and updates CSV export URL',
   const tagSelect = container.querySelector('#cust-tag-filter');
   assert.ok(tagSelect, 'Tag filter dropdown should render');
   tagSelect.value = 'wholesale';
-  tagSelect.dispatchEvent({ type: 'change' });
+  tagSelect.dispatchEvent({ type: 'change', target: tagSelect });
   await flush();
 
   const lastListUrl = seenUrls.filter(u => u.includes('/admin/customers?')).at(-1);
