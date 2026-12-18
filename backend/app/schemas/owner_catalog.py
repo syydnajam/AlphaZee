@@ -78,7 +78,7 @@ class VersionCommand(Command):
 
 class CollectionCreate(Command):
     name: str = Field(min_length=1, max_length=200)
-    slug: str = Field(min_length=1, max_length=100)
+    slug: str | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=5000)
     display_order: int = Field(default=0, ge=0, le=2147483647)
     is_active: bool = True
@@ -101,18 +101,11 @@ class CollectionCreate(Command):
             raise ValueError('Name is required')
         return value
 
-    @field_validator('slug')
-    @classmethod
-    def slug_required(cls, value):
-        if not value:
-            raise ValueError('Slug is required')
-        return value
-
 
 class CollectionUpdate(Command):
     expected_version: int = Field(gt=0)
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    slug: str | None = Field(default=None, min_length=1, max_length=100)
+    slug: str | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=5000)
     display_order: int | None = Field(default=None, ge=0, le=2147483647)
     is_active: bool | None = None
@@ -125,7 +118,7 @@ class CollectionUpdate(Command):
     hover_focal_y: int | None = Field(default=None, ge=0, le=100)
     hover_zoom_scale: float | None = Field(default=None, ge=1.0, le=2.5)
 
-    @field_validator('name', 'slug', 'display_order', 'is_active')
+    @field_validator('name', 'display_order', 'is_active')
     @classmethod
     def not_null(cls, value):
         if value is None or isinstance(value, str) and not value.strip():

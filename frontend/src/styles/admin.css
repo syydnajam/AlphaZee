@@ -9652,3 +9652,57 @@ body.admin-body-lock {
   font-size: 0.8125rem;
   color: var(--admin-text-muted, rgba(255, 255, 255, 0.6));
 }
+
+.catalog-slug-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.catalog-slug-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.catalog-slug-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.catalog-slug-badge.is-auto {
+  background: rgba(20, 92, 68, 0.28);
+  color: #6EE7B7;
+  border-color: rgba(110, 231, 183, 0.35);
+}
+
+.catalog-slug-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.catalog-slug-row input[name="slug"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.catalog-slug-regen-btn {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+

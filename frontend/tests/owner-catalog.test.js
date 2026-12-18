@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMockElement } from './helpers/dom.js';
 import { collectVariant, mountCatalogSection } from '../src/components/admin/CatalogWorkspace.js';
+import { slugify } from '../src/utils/slug.js';
 import { fetchOwnerSession, uploadCatalogMedia, uploadOwnerMedia, uploadReceiptFile } from '../src/utils/api.js';
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 30));
@@ -393,4 +394,79 @@ test('products list renders compact toolbar, front image thumbnail, slug, and 10
   assert.match(container.querySelector('.catalog-page-indicator').textContent, /Page.*1.*of.*3/);
 
   view.destroy();
+});
+
+test('slugify normalizes accents, punctuation, casing, and length', () => {
+  assert.equal(slugify('Summer Linen Shirt!'), 'summer-linen-shirt');
+  assert.equal(slugify('  Café Crème — 2026  '), 'cafe-creme-2026');
+  assert.equal(slugify('✨🔥'), '');
+  assert.equal(slugify('a-'.repeat(70), 20).length <= 20, true);
+});
+
+test('product and collection editors auto-generate slugs and preserve existing saved slugs', async () => {
+  const container = install();
+  const calls = [];
+  let currentProduct = { id: 'p-new', title: '', slug: null, status: 'draft', edit_version: 1, variants: [], media: [] };
+  globalThis.fetch = async (url, options = {}) => {
+    const payload = options.body ? JSON.parse(options.body) : null;
+    calls.push({ url, method: options.method || 'GET', payload });
+    if (url.startsWith('/api/v1/admin/products?')) return { ok: true, status: 200, headers: new Headers(), json: async () => ({ products: [currentProduct], total: 1 }) };
+    if (url === '/api/v1/admin/products/p-new' && !payload) {
+      return { ok: true, status: 200, headers: new Headers(), json: async () => currentProduct };
+    }
+    if (url === '/api/v1/admin/products/p-new' && payload) {
+      currentProduct = { ...currentProduct, ...payload, slug: payload.slug || 'summer-kurta', edit_version: 2 };
+      return { ok: true, status: 200, headers: new Headers(), json: async () => currentProduct };
+    }
+    if (url === '/api/v1/admin/collections' && payload) {
+      return { ok: true, status: 201, headers: new Headers(), json: async () => ({ id: 'col-new', ...payload, slug: payload.slug || 'eid-edit', edit_version: 1 }) };
+    }
+    if (url === '/api/v1/admin/collections') return { ok: true, status: 200, headers: new Headers(), json: async () => ({ collections: [] }) };
+    if (url === '/api/v1/admin/suppliers') return { ok: true, status: 200, headers: new Headers(), json: async () => ({ suppliers: [] }) };
+    if (url.startsWith('/api/v1/admin/media')) return { ok: true, status: 200, headers: new Headers(), json: async () => ({ assets: [], total: 0 }) };
+    if (url === '/api/v1/admin/settings') return { ok: true, status: 200, headers: new Headers(), json: async () => ({}) };
+    return { ok: true, status: 200, headers: new Headers(), json: async () => ({}) };
+  };
+  await fetchOwnerSession();
+
+  // 1. Product without saved slug: typing title auto-fills slug and submits slug: null
+  const prodView = mountCatalogSection('products', container, { isCurrent: () => true, setDirty() {}, canLeave: () => true });
+  await prodView.ready;
+  container.querySelector('[data-edit-product="p-new"]').click(); await flush();
+  const prodForm = container.querySelector('#catalog-product-form');
+  for (const name of ['badge', 'description', 'short_description', 'material', 'care', 'sizing']) {
+    fill(prodForm, name, '');
+  }
+  const titleInput = prodForm.querySelector('[name="title"]');
+  const slugInput = prodForm.querySelector('[name="slug"]');
+  titleInput.value = 'Summer Kurta';
+  titleInput.dispatchEvent({ type: 'input' });
+  assert.equal(slugInput.value, 'summer-kurta');
+  prodForm.dispatchEvent({ type: 'submit', preventDefault() {} }); await flush();
+  const prodSave = calls.find(c => c.url === '/api/v1/admin/products/p-new' && c.payload);
+  assert.equal(prodSave.payload.slug, null);
+
+  // 2. Saved product with existing slug: editing title preserves existing slug
+  const savedTitle = container.querySelector('#catalog-product-form [name="title"]');
+  const savedSlug = container.querySelector('#catalog-product-form [name="slug"]');
+  savedTitle.value = 'Renamed Kurta';
+  savedTitle.dispatchEvent({ type: 'input' });
+  assert.equal(savedSlug.value, 'summer-kurta');
+  prodView.destroy();
+
+  // 3. Collection without saved slug: typing name auto-fills slug and submits slug: null
+  const colView = mountCatalogSection('collections', container, { isCurrent: () => true, setDirty() {}, canLeave: () => true });
+  await colView.ready;
+  container.querySelector('#catalog-new-collection').click(); await flush();
+  const colForm = container.querySelector('#catalog-collection-form');
+  fill(colForm, 'description', '');
+  const colName = colForm.querySelector('[name="name"]');
+  const colSlug = colForm.querySelector('[name="slug"]');
+  colName.value = 'Eid Edit';
+  colName.dispatchEvent({ type: 'input' });
+  assert.equal(colSlug.value, 'eid-edit');
+  colForm.dispatchEvent({ type: 'submit', preventDefault() {} }); await flush();
+  const colSave = calls.find(c => c.url === '/api/v1/admin/collections' && c.payload);
+  assert.equal(colSave.payload.slug, null);
+  colView.destroy();
 });

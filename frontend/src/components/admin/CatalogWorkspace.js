@@ -2,6 +2,7 @@ import * as api from '../../utils/api.js';
 import { escapeHtml as esc, sanitizeMediaUrl } from '../../utils/dom.js';
 import { parseCatalogPkr } from '../../utils/money.js';
 import { generateSku } from '../../utils/sku.js';
+import { slugify } from '../../utils/slug.js';
 import { mountVariantStock } from './VariantStock.js';
 import { openFramingStudio } from './MediaFramingStudio.js';
 import { openMediaPickerModal, openCollectionPickerModal } from './EntityPickerModal.js';
@@ -11,6 +12,53 @@ const options = (items, selected) => items.map(([value, label]) => `<option valu
 const field = (name, label, value, { textarea = false, type = 'text', max = 5000 } = {}) => `<label>${esc(label)}${textarea
   ? `<textarea name="${name}" maxlength="${max}" rows="3">${esc(value)}</textarea>`
   : `<input name="${name}" type="${type}" maxlength="${max}" value="${esc(value)}" ${type === 'number' ? 'min="0" step="1"' : ''}>`}</label>`;
+const slugFieldMarkup = (value, { label = 'URL Slug', auto = false, idPrefix = 'catalog' } = {}) => `
+  <label class="catalog-slug-field">
+    <span class="catalog-slug-label-row">
+      <span>${esc(label)}</span>
+      <span class="catalog-slug-badge${auto ? ' is-auto' : ''}" id="${esc(idPrefix)}-slug-badge">${auto ? 'Auto' : 'Custom'}</span>
+    </span>
+    <span class="catalog-slug-row">
+      <input name="slug" type="text" maxlength="100" value="${esc(value)}" placeholder="auto-generated-from-title">
+      <button type="button" class="btn btn-secondary btn-icon-only catalog-slug-regen-btn" id="${esc(idPrefix)}-slug-regen" title="Regenerate slug from title" aria-label="Regenerate slug from title" data-tooltip="Regenerate slug from title">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="23 4 23 10 17 10"></polyline>
+          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+        </svg>
+      </button>
+    </span>
+  </label>
+`;
+function wireAutoSlug(form, { sourceName, initialSlug, idPrefix, onMutate } = {}) {
+  let slugAuto = !initialSlug;
+  const sourceInput = form?.querySelector(`[name="${sourceName}"]`);
+  const slugInput = form?.querySelector('[name="slug"]');
+  const badge = form?.querySelector(`#${idPrefix}-slug-badge`);
+  const regenBtn = form?.querySelector(`#${idPrefix}-slug-regen`);
+  const syncBadge = () => {
+    if (!badge) return;
+    badge.textContent = slugAuto ? 'Auto' : 'Custom';
+    badge.classList.toggle('is-auto', slugAuto);
+  };
+  if (slugAuto && sourceInput?.value && slugInput && !slugInput.value) {
+    slugInput.value = slugify(sourceInput.value);
+  }
+  sourceInput?.addEventListener('input', () => {
+    if (!slugAuto || !slugInput) return;
+    slugInput.value = slugify(sourceInput.value);
+  });
+  slugInput?.addEventListener('input', () => {
+    slugAuto = slugInput.value.trim() === '';
+    syncBadge();
+  });
+  regenBtn?.addEventListener('click', () => {
+    slugAuto = true;
+    if (slugInput) slugInput.value = slugify(sourceInput?.value || '');
+    syncBadge();
+    onMutate?.();
+  });
+  return { isAuto: () => slugAuto };
+}
 const preview = asset => asset.kind === 'video'
   ? `<video controls preload="metadata" src="${esc(sanitizeMediaUrl(asset.url, ''))}" ${asset.poster_id ? `poster="/api/v1/media/${esc(asset.poster_id)}/content"` : ''} aria-label="Video preview"></video>`
   : `<img loading="lazy" src="${esc(sanitizeMediaUrl(asset.url))}" alt="${esc(asset.original_name || 'Catalog image')}">`;
@@ -1038,7 +1086,7 @@ export function mountCatalogSection(section, container, context) {
             <div class="form-rows-stack">
               <div class="form-row-2col">
                 ${field('title', 'Product Title', product.title, { max: 300 })}
-                ${field('slug', 'URL Slug (unique)', product.slug, { max: 100 })}
+                ${slugFieldMarkup(product.slug, { label: 'URL Slug', auto: !product.slug, idPrefix: 'product' })}
               </div>
               <div class="form-row">
                 ${field('badge', 'Card Badge (e.g. New Season, Limited Edition)', product.badge, { max: 100 })}
@@ -1208,6 +1256,7 @@ export function mountCatalogSection(section, container, context) {
     requirements(product); renderLinks(); wireRoleSelectors(); updateRoleSelectors(); wireMediaPickers(container);
     if (!archived) mountUploadBox(() => loadAssets().then(updateAssetChoices));
     const form = query('#catalog-product-form'); wireDirty(form);
+    const productSlugCtl = wireAutoSlug(form, { sourceName: 'title', initialSlug: product.slug, idPrefix: 'product', onMutate: markDirty });
     const renderSelectedCollections = () => {
       const summaryEl = query('#product-collections-summary');
       const inputsEl = query('#product-collections-inputs');
@@ -1322,6 +1371,7 @@ export function mountCatalogSection(section, container, context) {
 
         const selectedColIds = [...form.querySelectorAll('input[name="collection_ids"]')].map(cb => cb.value);
         const fields = Object.fromEntries(['title', 'slug', 'badge', 'description', 'short_description', 'material', 'care', 'sizing'].map(name => [name, value(form, name).trim() || null]));
+        if (productSlugCtl.isAuto()) fields.slug = null;
         fields.collection_ids = selectedColIds;
         fields.collection_id = selectedColIds[0] || null;
         fields.is_hero = Boolean(product.is_hero);
@@ -2030,7 +2080,7 @@ export function mountCatalogSection(section, container, context) {
 
         <div class="collection-fields-grid">
           ${field('name', 'Collection Name', collection.name, { max: 200 })}
-          ${field('slug', 'URL Slug', collection.slug, { max: 100 })}
+          ${slugFieldMarkup(collection.slug, { label: 'URL Slug', auto: !collection.slug, idPrefix: 'collection' })}
         </div>
 
         <div class="collection-fields-row" style="margin-top: 14px;">
@@ -2120,6 +2170,7 @@ export function mountCatalogSection(section, container, context) {
 
     const form = query('#catalog-collection-form');
     wireDirty(form);
+    const collectionSlugCtl = wireAutoSlug(form, { sourceName: 'name', initialSlug: collection.slug, idPrefix: 'collection', onMutate: markDirty });
     wireMediaPickers(form);
     form.querySelector('[name="name"]')?.focus();
 
@@ -2239,7 +2290,7 @@ export function mountCatalogSection(section, container, context) {
       action(async () => {
         const fields = {
           name: value(form, 'name').trim(),
-          slug: value(form, 'slug').trim(),
+          slug: collectionSlugCtl.isAuto() ? null : (value(form, 'slug').trim() || null),
           description: value(form, 'description').trim() || null,
           is_active: form.querySelector('[name="is_active"]').checked,
           focal_x: colFocalX,
@@ -2249,7 +2300,7 @@ export function mountCatalogSection(section, container, context) {
           hover_focal_y: colHoverFocalY,
           hover_zoom_scale: colHoverZoom,
         };
-        if (!fields.name || !fields.slug) throw new Error('Enter a collection name and slug.');
+        if (!fields.name) throw new Error('Enter a collection name.');
         fields.image_media_id = value(form, 'image_media_id') || null;
         fields.hover_image_media_id = value(form, 'hover_image_media_id') || null;
         return currentCollection.id

@@ -371,4 +371,60 @@ def test_variant_cost_price_and_initial_stock_synchronization(admin_client, db_s
     assert 'supplier_cost_minor' not in pub_res.text
 
 
+def test_auto_slug_generation_and_uniqueness(admin_client):
+    # 1. Product created with title only -> auto-generates slug and deduplicates on collision
+    p1 = create_draft(admin_client, title='Summer Linen Shirt')
+    assert p1['slug'] == 'summer-linen-shirt'
+
+    p2 = create_draft(admin_client, title='Summer Linen Shirt')
+    assert p2['slug'] == 'summer-linen-shirt-2'
+
+    p3 = create_draft(admin_client, title='Summer Linen Shirt')
+    assert p3['slug'] == 'summer-linen-shirt-3'
+
+    # 2. Symbol-only title falls back to product-<hex>
+    p_sym = create_draft(admin_client, title='✨🔥✨')
+    assert p_sym['slug'] and p_sym['slug'].startswith('product-')
+
+    # 3. Untitled draft saved later with a title auto-generates slug
+    draft = create_draft(admin_client)
+    assert draft['slug'] is None
+    saved_draft = admin_client.post(
+        f"/api/v1/admin/products/{draft['id']}",
+        json={'expected_version': draft['edit_version'], 'title': 'Draft Auto Piece'},
+    ).json()
+    assert saved_draft['slug'] == 'draft-auto-piece'
+
+    # 4. Editing title on product with existing slug preserves URL unless slug is explicitly cleared
+    kept = admin_client.post(
+        f"/api/v1/admin/products/{saved_draft['id']}",
+        json={'expected_version': saved_draft['edit_version'], 'title': 'Renamed Auto Piece'},
+    ).json()
+    assert kept['slug'] == 'draft-auto-piece'
+
+    # Clearing slug regenerates from title (and excludes self on same-title regenerate)
+    regen = admin_client.post(
+        f"/api/v1/admin/products/{kept['id']}",
+        json={'expected_version': kept['edit_version'], 'title': 'Renamed Auto Piece', 'slug': None},
+    ).json()
+    assert regen['slug'] == 'renamed-auto-piece'
+
+    # 5. Collection created with name only -> auto-generates slug and deduplicates
+    c1 = admin_client.post('/api/v1/admin/collections', json={'name': 'Festive Edit'}).json()
+    assert c1['slug'] == 'festive-edit'
+    c2 = admin_client.post('/api/v1/admin/collections', json={'name': 'Festive Edit'}).json()
+    assert c2['slug'] == 'festive-edit-2'
+
+    # 6. Clearing collection slug on update regenerates cleanly excluding self
+    c1_upd = admin_client.post(
+        f"/api/v1/admin/collections/{c1['id']}",
+        json={'expected_version': c1['edit_version'], 'name': 'Festive Edit', 'slug': ''},
+    ).json()
+    assert c1_upd['slug'] == 'festive-edit'
+
+    # 7. Explicit duplicate custom slug still returns 409 Conflict
+    assert admin_client.post('/api/v1/admin/collections', json={'name': 'Dup', 'slug': 'festive-edit'}).status_code == 409
+
+
+
 

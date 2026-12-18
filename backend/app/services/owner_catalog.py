@@ -1,10 +1,49 @@
 """Transactional owner editing without stock writes or historical snapshot edits."""
 from datetime import datetime, timezone
+import re
+import unicodedata
 import uuid
 from sqlalchemy import select, func, delete, update
 from sqlalchemy.orm import Session
 from app.models.catalog import Collection, Product, Variant, AvailabilityStatus
 from app.services.catalog_errors import CatalogError
+
+
+def generate_unique_slug(
+    db: Session,
+    model,
+    text: str | None,
+    *,
+    prefix: str,
+    exclude_id: str | None = None,
+    max_length: int = 100,
+) -> str:
+    """Build a URL-safe, collision-free slug from a title or name."""
+    normalized = unicodedata.normalize('NFKD', text or '').encode('ascii', 'ignore').decode('ascii').lower()
+    base = re.sub(r'[^a-z0-9]+', '-', normalized).strip('-')
+    base = base[:max_length].strip('-')
+    if not base:
+        base = f"{prefix}-{uuid.uuid4().hex[:6]}"
+
+    def exists(candidate: str) -> bool:
+        stmt = select(model.id).where(model.slug == candidate)
+        if exclude_id is not None:
+            stmt = stmt.where(model.id != exclude_id)
+        return db.scalar(stmt) is not None
+
+    if not exists(base):
+        return base
+
+    for n in range(2, 51):
+        suffix = f"-{n}"
+        stem = base[: max_length - len(suffix)].strip('-') or prefix
+        candidate = f"{stem}{suffix}"
+        if not exists(candidate):
+            return candidate
+
+    suffix = f"-{uuid.uuid4().hex[:6]}"
+    stem = base[: max_length - len(suffix)].strip('-') or prefix
+    return f"{stem}{suffix}"
 
 
 def locked(db, model, identifier, version):
@@ -208,6 +247,15 @@ def apply_product(db: Session, product, data):
         product.collection = None
         product.collection_id = None
         product.collection_links = []
+    effective_title = data.get('title') if 'title' in data else product.title
+    should_auto_slug = (
+        ('slug' in data and not data['slug'])
+        or ('slug' not in data and not product.slug)
+    )
+    if should_auto_slug and effective_title:
+        data['slug'] = generate_unique_slug(
+            db, Product, effective_title, prefix='product', exclude_id=product.id
+        )
     for key, value in data.items(): setattr(product, key, value)
     seen_ids = set()
     initial_stock_by_variant = {}
@@ -443,6 +491,8 @@ def create_collection(db, command):
     from app.services.media import ready, reference_lock, public_asset
     reference_lock(db)
     data = command.model_dump()
+    if not data.get('slug'):
+        data['slug'] = generate_unique_slug(db, Collection, data.get('name'), prefix='collection')
     identifier = data.pop('image_media_id', None)
     hover_identifier = data.pop('hover_image_media_id', None)
     asset = ready(db, identifier, 'image') if identifier else None
@@ -468,7 +518,11 @@ def edit_collection(db, identifier, command):
         hover_asset = ready(db, command.hover_image_media_id, 'image') if command.hover_image_media_id else None
         collection.hover_image_media_id = hover_asset.id if hover_asset else None
         collection.hover_image_url = public_asset(hover_asset)['url'] if hover_asset else None
-    for key, value in command.model_dump(exclude_unset=True, exclude={'expected_version', 'image_media_id', 'hover_image_media_id'}).items():
+    updates = command.model_dump(exclude_unset=True, exclude={'expected_version', 'image_media_id', 'hover_image_media_id'})
+    if 'slug' in updates and not updates['slug']:
+        effective_name = updates.get('name') or collection.name
+        updates['slug'] = generate_unique_slug(db, Collection, effective_name, prefix='collection', exclude_id=collection.id)
+    for key, value in updates.items():
         setattr(collection, key, value)
     collection.edit_version += 1
     return collection
