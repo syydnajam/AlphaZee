@@ -417,9 +417,12 @@ test('CustomerDetailPage renders 6 tabs, saves CRM profile, and logs customer ev
   // Log interaction on activity tab
   const activityForm = container.querySelector('form');
   assert.ok(activityForm, 'Activity log interaction form should render');
-  const summaryInput = activityForm.querySelector('input[name="summary"]') || activityForm.querySelector('input[type="text"]');
+  const summaryInput = activityForm.querySelector('#cust-event-summary')
+    || activityForm.querySelector('input[name="summary"]')
+    || activityForm.querySelector('input[type="text"]');
   if (summaryInput) {
     summaryInput.value = 'Called about COD confirmation';
+    summaryInput.dispatchEvent({ type: 'input', target: summaryInput });
   }
   activityForm.dispatchEvent({ type: 'submit', preventDefault() {} });
   await flush();
