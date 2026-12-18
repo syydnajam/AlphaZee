@@ -6,6 +6,7 @@ import {
   adminPath,
   adminSection,
   normalizeAdminSubdomainPath,
+  supplierDetailHandle,
   supplierLedgerHandle,
   storefrontHomeUrl,
 } from '../src/utils/adminRouting.js';
@@ -43,6 +44,8 @@ test('adminSection resolves root-level and legacy /admin paths on admin subdomai
   assert.equal(adminSection('/orders', 'admin.alphazee.tech'), 'orders');
   assert.equal(adminSection('/reports/', 'admin.alphazee.tech'), 'reports');
   assert.equal(adminSection('/suppliers/vendor-1/ledger', 'admin.alphazee.tech'), 'suppliers');
+  assert.equal(adminSection('/suppliers/vendor-1', 'admin.alphazee.tech'), 'suppliers');
+  assert.equal(adminSection('/admin/suppliers/vendor-1', 'admin.alphazee.tech'), 'suppliers');
   assert.equal(adminSection('/admin', 'admin.alphazee.tech'), 'overview');
   assert.equal(adminSection('/admin/orders', 'admin.alphazee.tech'), 'orders');
   assert.equal(adminSection('/unknown-page', 'admin.alphazee.tech'), 'not-found');
@@ -50,6 +53,7 @@ test('adminSection resolves root-level and legacy /admin paths on admin subdomai
 
   assert.equal(adminSection('/admin', 'localhost'), 'overview');
   assert.equal(adminSection('/admin/orders', 'localhost'), 'orders');
+  assert.equal(adminSection('/admin/suppliers/vendor-1', 'localhost'), 'suppliers');
   assert.equal(adminSection('/orders', 'localhost'), 'not-found');
 });
 
@@ -59,6 +63,15 @@ test('normalizeAdminSubdomainPath strips redundant /admin prefix on admin subdom
   assert.equal(normalizeAdminSubdomainPath('/admin/orders', '?order_id=9', 'admin.alphazee.tech'), '/orders?order_id=9');
   assert.equal(normalizeAdminSubdomainPath('/orders', '', 'admin.alphazee.tech'), null);
   assert.equal(normalizeAdminSubdomainPath('/admin/orders', '', 'alphazee.tech'), null);
+});
+
+test('supplierDetailHandle extracts decoded handle in both routing modes and excludes ledger', () => {
+  assert.equal(supplierDetailHandle('/suppliers/silk%20mill', 'admin.alphazee.tech'), 'silk mill');
+  assert.equal(supplierDetailHandle('/admin/suppliers/silk%20mill', 'admin.alphazee.tech'), 'silk mill');
+  assert.equal(supplierDetailHandle('/admin/suppliers/silk%20mill', 'localhost'), 'silk mill');
+  assert.equal(supplierDetailHandle('/suppliers/silk%20mill', 'localhost'), null);
+  assert.equal(supplierDetailHandle('/suppliers/silk%20mill/ledger', 'admin.alphazee.tech'), null);
+  assert.equal(supplierDetailHandle('/admin/suppliers/silk%20mill/ledger', 'localhost'), null);
 });
 
 test('supplierLedgerHandle extracts decoded handle in both routing modes', () => {

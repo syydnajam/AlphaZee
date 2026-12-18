@@ -25,6 +25,10 @@ export function initAdminDashboard() {
       currentPath = path;
       dashboard.selectTab(tab, { checkDirty: false });
     },
+    onNavigatePath(path) {
+      window.history.pushState({ adminIndex: ++index }, '', path);
+      currentPath = path;
+    },
   });
   root.innerHTML = '';
   root.appendChild(dashboard.element);
