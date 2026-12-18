@@ -48,11 +48,15 @@ function installBrowserEnv(initialPath = '/admin/customers') {
     addEventListener(type, fn) { listeners.set(type, fn); },
     removeEventListener(type) { listeners.delete(type); },
   };
-  globalThis.navigator = {
-    clipboard: {
-      async writeText() {},
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {
+      clipboard: {
+        async writeText() {},
+      },
     },
-  };
+    configurable: true,
+    writable: true,
+  });
   return { app, doc, listeners, location, history, pushed, replaced };
 }
 
