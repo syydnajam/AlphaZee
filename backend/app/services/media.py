@@ -219,7 +219,7 @@ def ingest(
     if optimize_media is None:
         optimize_media = job is not None
     if backup_original is None:
-        backup_original = job is not None
+        backup_original = False
     kind, extension, limit = storage.upload_type(upload.filename, upload.content_type)
     orig_ext = extension
     orig_content_type = storage.TYPES[orig_ext][0]
