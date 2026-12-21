@@ -4,21 +4,11 @@ import {
 } from '../../utils/api.js';
 import { adminPath } from '../../utils/adminRouting.js';
 import { formatPkr } from '../../utils/money.js';
+import { fmtDateText, fmtPhoneText } from '../../utils/adminFormat.js';
 import { escapeHtml } from '../../utils/dom.js';
 
 function formatDateTime(iso) {
-  if (!iso) return '—';
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '—';
-    return d.toLocaleDateString('en-PK', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return '—';
-  }
+  return fmtDateText(iso);
 }
 
 function formatWhatsAppUrl(phone) {
@@ -221,7 +211,7 @@ export function mountCustomersDirectory(container, { isCurrent, onOpenOrder: _on
                       <div class="cust-sub">${c.email ? escapeHtml(c.email) : `Last: ${formatDateTime(c.last_order_at)}`}</div>
                     </td>
                     <td>
-                      <div class="cust-phone">${escapeHtml(c.phone)}</div>
+                      <div class="cust-phone">${escapeHtml(fmtPhoneText(c.phone))}</div>
                       <div class="cust-sub">${escapeHtml(c.city || '—')} ${zoneBadgeHtml(c.city_zone)}</div>
                     </td>
                     <td class="cust-num">

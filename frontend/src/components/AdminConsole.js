@@ -66,6 +66,20 @@ import { createStoreSettingsComponent } from './admin/StoreSettings.js';
 import { mountCustomersDirectory } from './admin/CustomersDirectory.js';
 import { mountCustomerDetailPage } from './admin/CustomerDetailPage.js';
 import { mountOrderDetailPage } from './admin/OrderDetailPage.js';
+import {
+  fmtCode,
+  fmtCount,
+  fmtDate,
+  fmtLabel,
+  fmtLabelText,
+  fmtMoney,
+  fmtPhone,
+} from '../utils/adminFormat.js';
+import {
+  azKpiStrip,
+  azStatusBadge,
+  wireAzCopyButtons,
+} from './admin/AdminKit.js';
 
 export function createAdminConsoleModal({ page = false, initialTab = 'overview', onNavigate = () => {}, onNavigatePath = null } = {}) {
   const modal = document.createElement('div');
@@ -963,30 +977,37 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   async function renderOverviewTab(container, view) {
     const data = await fetchAdminOverview();
     if (view !== viewGeneration) return;
+    const overviewKpis = azKpiStrip([
+      {
+        label: 'Delivered sales',
+        valueHtml: fmtMoney(data.gross_revenue_minor ?? data.cash_received_minor ?? 0, { tone: 'positive' }),
+        sub: 'Bank prepayments and courier-held COD are tracked separately',
+      },
+      {
+        label: 'Total orders',
+        valueHtml: fmtCount(data.total_orders),
+        subHtml: `${fmtCount(data.pending_orders, 'pending action(s)')}`,
+      },
+      {
+        label: 'Active catalog SKUs',
+        valueHtml: fmtCount(data.total_skus),
+        sub: 'Linked to active suppliers',
+      },
+      {
+        label: 'Low stock alerts',
+        valueHtml: fmtCount(data.low_stock_skus),
+        tone: data.low_stock_skus > 0 ? 'danger' : 'success',
+        sub: '2 or fewer available to sell',
+      },
+    ], { columns: 4 }).replace('<section class="az-kpi-strip az-cols-4"', '<section id="owner-kpi-cards" class="az-kpi-strip az-cols-4"');
     container.innerHTML = `
-      <div class="admin-financial-overview">${[['Cash received after refunds',data.cash_received_minor],['Courier-held COD',data.courier_held_cod_minor],['Refund outstanding',data.refund_outstanding_minor],['Estimated contribution',data.estimated_contribution_minor]].map(([label,amount])=>`<div><span>${label}</span><strong>${escapeHtml(formatPkr(amount ?? 0))}</strong></div>`).join('')}</div>
-      <div id="owner-kpi-cards" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 24px;">
-        <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 16px;">
-          <div style="font-size: 0.75rem; color: rgba(255, 255, 255, 0.5); text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Delivered Sales</div>
-          <div style="font-size: 1.5rem; font-weight: 800; color: #4ADE80;">${escapeHtml(data.formatted_gross_revenue)}</div>
-          <div style="font-size: 0.7rem; color: rgba(255, 255, 255, 0.4); margin-top: 4px;">Bank prepayments and courier-held COD are separate in Analytics</div>
-        </div>
-        <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 16px;">
-          <div style="font-size: 0.75rem; color: rgba(255, 255, 255, 0.5); text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Total Orders</div>
-          <div style="font-size: 1.5rem; font-weight: 800; color: #FFFFFF;">${data.total_orders}</div>
-          <div style="font-size: 0.7rem; color: rgba(255, 255, 255, 0.4); margin-top: 4px;">${data.pending_orders} pending action</div>
-        </div>
-        <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 16px;">
-          <div style="font-size: 0.75rem; color: rgba(255, 255, 255, 0.5); text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Active Catalog SKUs</div>
-          <div style="font-size: 1.5rem; font-weight: 800; color: #38BDF8;">${data.total_skus}</div>
-          <div style="font-size: 0.7rem; color: rgba(255, 255, 255, 0.4); margin-top: 4px;">Linked to suppliers</div>
-        </div>
-        <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 16px;">
-          <div style="font-size: 0.75rem; color: rgba(255, 255, 255, 0.5); text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Low Stock Alerts</div>
-          <div style="font-size: 1.5rem; font-weight: 800; color: ${data.low_stock_skus > 0 ? '#F87171' : '#4ADE80'};">${data.low_stock_skus}</div>
-          <div style="font-size: 0.7rem; color: rgba(255, 255, 255, 0.4); margin-top: 4px;">≤ 2 available to sell</div>
-        </div>
-      </div>
+      <div class="admin-financial-overview">${[
+        ['Cash received after refunds', data.cash_received_minor],
+        ['Courier-held COD', data.courier_held_cod_minor],
+        ['Refund outstanding', data.refund_outstanding_minor],
+        ['Estimated contribution', data.estimated_contribution_minor],
+      ].map(([label, amount]) => `<div><span>${escapeHtml(label)}</span><strong>${fmtMoney(amount ?? 0)}</strong></div>`).join('')}</div>
+      ${overviewKpis}
     `;
     const cards = container.querySelector('#owner-kpi-cards');
     const ids = ['sales', 'orders', 'inventory', 'low_stock'];
@@ -1136,35 +1157,31 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     const rowsHtml = orders.map(o => {
       const isBank = o.payment_method === 'bank_transfer';
-      const isPaid = o.payment_status === 'verified';
+      const payLabel = `${fmtLabelText('payment_method', o.payment_method)} · ${fmtLabelText('payment_status', o.payment_status)}`;
 
       return `
         <tr class="ord-row-clickable" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
           <td>
-            <div class="ord-id-num">${escapeHtml(o.order_number)}</div>
+            <div class="ord-id-num">${fmtCode(o.order_number, { copy: true })}</div>
+            ${o.placed_at ? `<div class="ord-customer-meta" style="margin-top: 3px;">${fmtDate(o.placed_at)}</div>` : ''}
             ${orderEvidence(o)}
           </td>
           <td>
             <div class="ord-customer-name">${escapeHtml(o.customer_name)}</div>
-            <div class="ord-customer-meta">${escapeHtml(o.customer_phone)} • ${escapeHtml(o.shipping_city)}</div>
+            <div class="ord-customer-meta">${fmtPhone(o.customer_phone)} · ${escapeHtml(o.shipping_city)}</div>
+          </td>
+          <td style="text-align: right;">
+            <div class="ord-total-val">${o.total?.minor !== undefined ? fmtMoney(o.total.minor) : escapeHtml(o.total?.formatted || '—')}</div>
+            ${o.discount_amount && o.discount_amount.minor > 0 ? `<div class="ord-discount-val">−${fmtMoney(o.discount_amount.minor)} (${escapeHtml(o.coupon_code || 'Promo')})</div>` : ''}
           </td>
           <td>
-            <div class="ord-total-val">${o.total?.formatted || ''}</div>
-            ${o.discount_amount && o.discount_amount.minor > 0 ? `<div class="ord-discount-val">-${o.discount_amount.formatted} (${escapeHtml(o.coupon_code || 'Promo')})</div>` : ''}
+            ${azStatusBadge(o.order_status, { domain: 'order_status' })}
           </td>
           <td>
-            <span class="ord-status-badge is-${escapeHtml(o.order_status)}">
-              <span class="ord-pill-dot ord-dot-${escapeHtml(o.order_status)}"></span>
-              ${escapeHtml(o.order_status)}
-            </span>
-          </td>
-          <td>
-            <span class="ord-pay-badge is-${isPaid ? 'verified' : 'pending'}">
-              ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
-            </span>
-            ${isBank && o.payment_review_status === 'required' ? '<div style="color: #FBBF24; font-size: 0.6875rem; margin-top: 2px;">Payment review required; stock reserved</div>' : ''}
-            ${isBank && o.payment_instructions_sent_at ? `<div style="font-size: 0.6875rem; color: rgba(255,255,255,0.5); margin-top: 2px;">Sent ${escapeHtml(new Date(o.payment_instructions_sent_at).toLocaleDateString())}${o.payment_instructions_channel ? ` via ${escapeHtml(o.payment_instructions_channel)}` : ''}</div>` : ''}
-            ${isBank && o.payment_deadline_at ? `<div style="font-size: 0.6875rem; color: #FBBF24; margin-top: 2px;">Deadline ${escapeHtml(new Date(o.payment_deadline_at).toLocaleDateString())}</div>` : ''}
+            ${azStatusBadge(o.payment_status, { domain: 'payment_status', label: payLabel })}
+            ${isBank && o.payment_review_status === 'required' ? '<div style="color: #fbbf24; font-size: 0.72rem; margin-top: 3px;">Payment review required; stock reserved</div>' : ''}
+            ${isBank && o.payment_instructions_sent_at ? `<div style="font-size: 0.72rem; color: var(--admin-text-muted); margin-top: 3px;">Sent ${fmtDate(o.payment_instructions_sent_at)}${o.payment_instructions_channel ? ` via ${escapeHtml(o.payment_instructions_channel)}` : ''}</div>` : ''}
+            ${isBank && o.payment_deadline_at ? `<div style="font-size: 0.72rem; color: #fbbf24; margin-top: 3px;">Deadline ${fmtDate(o.payment_deadline_at)}</div>` : ''}
           </td>
           <td style="text-align: right;">
             ${renderOrderActionsHtml(o)}
@@ -1175,30 +1192,27 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     const cardsHtml = orders.map(o => {
       const isBank = o.payment_method === 'bank_transfer';
-      const isPaid = o.payment_status === 'verified';
+      const payLabel = `${fmtLabelText('payment_method', o.payment_method)} · ${fmtLabelText('payment_status', o.payment_status)}`;
 
       return `
         <div class="ord-card is-clickable" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
           <div class="ord-card-top">
             <div>
-              <div class="ord-id-num">${escapeHtml(o.order_number)}</div>
-              <div class="ord-customer-meta">${escapeHtml(o.shipping_city)}</div>
+              <div class="ord-id-num">${fmtCode(o.order_number)}</div>
+              <div class="ord-customer-meta">${escapeHtml(o.shipping_city)}${o.placed_at ? ` · ${fmtDate(o.placed_at)}` : ''}</div>
             </div>
             <div style="text-align: right;">
-              <span class="ord-status-badge is-${escapeHtml(o.order_status)}">
-                <span class="ord-pill-dot ord-dot-${escapeHtml(o.order_status)}"></span>
-                ${escapeHtml(o.order_status)}
-              </span>
-              <div class="ord-total-val" style="margin-top: 4px;">${o.total?.formatted || ''}</div>
+              ${azStatusBadge(o.order_status, { domain: 'order_status' })}
+              <div class="ord-total-val" style="margin-top: 6px;">${o.total?.minor !== undefined ? fmtMoney(o.total.minor) : escapeHtml(o.total?.formatted || '—')}</div>
             </div>
           </div>
           <div class="ord-card-meta">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span class="ord-customer-name">${escapeHtml(o.customer_name)}</span>
-              <span class="ord-pay-badge is-${isPaid ? 'verified' : 'pending'}">${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})</span>
+              ${azStatusBadge(o.payment_status, { domain: 'payment_status', label: payLabel })}
             </div>
-            <div class="ord-customer-meta">📞 ${escapeHtml(o.customer_phone)}</div>
-            ${isBank && o.payment_review_status === 'required' ? '<div style="color: #FBBF24; font-size: 0.6875rem;">Payment review required; stock reserved</div>' : ''}
+            <div class="ord-customer-meta">${fmtPhone(o.customer_phone)}</div>
+            ${isBank && o.payment_review_status === 'required' ? '<div style="color: #fbbf24; font-size: 0.72rem;">Payment review required; stock reserved</div>' : ''}
           </div>
           <div>
             ${orderEvidence(o)}
@@ -1268,7 +1282,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
               <tr>
                 <th style="width: 22%;">Order #</th>
                 <th style="width: 20%;">Customer</th>
-                <th style="width: 14%;">Total</th>
+                <th style="width: 14%; text-align: right;">Total</th>
                 <th style="width: 14%;">Status</th>
                 <th style="width: 15%;">Payment</th>
                 <th style="width: 15%; text-align: right;">Actions</th>
@@ -1300,6 +1314,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       </div>
     `;
 
+    wireAzCopyButtons(container);
     const filter = container.querySelector('#admin-order-filters');
     if (filter) {
       filter.addEventListener('submit', event => {
@@ -2516,21 +2531,20 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     if (view !== viewGeneration) return;
 
     const rowsHtml = returns.map(r => `
-      <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-size: 0.8125rem;">
-        <td data-label="Return ID" style="padding: 12px 8px; font-family: monospace; color: rgba(255, 255, 255, 0.7);">${escapeHtml(String(r.id).slice(0, 8))}${returnEvidence(r)}</td>
-        <td data-label="Type" style="padding: 12px 8px; text-transform: capitalize;">${escapeHtml(r.return_type)}</td>
-        <td data-label="Reason" style="padding: 12px 8px;">${escapeHtml(r.reason)}</td>
-        <td data-label="Customer Explanation" style="padding: 12px 8px; color: rgba(255, 255, 255, 0.6);">${escapeHtml(r.customer_notes || '—')}</td>
-        <td data-label="Refund Eligible" style="padding: 12px 8px; font-weight: 600;">${r.refund_amount.formatted}<div style="font-size: .7rem;">Paid: ${r.refund_paid.formatted} · Due: ${r.refund_outstanding.formatted}</div>
-          ${r.refund_adjustment ? `<div>${r.refund_adjustment.kind === 'shipping' ? 'Shipping reimbursement' : 'Goodwill'} ${escapeHtml(formatPkr(r.refund_adjustment.amount_minor))}</div>
-            <div>${escapeHtml(r.refund_adjustment.reason)}</div>` : ''}
+      <tr>
+        <td data-label="Return ID">${fmtCode(String(r.id).slice(0, 8))}${returnEvidence(r)}</td>
+        <td data-label="Type">${fmtLabel('return_type', r.return_type)}</td>
+        <td data-label="Reason">${fmtLabel('return_reason', r.reason)}</td>
+        <td data-label="Customer note" style="color: var(--admin-text-secondary);">${escapeHtml(r.customer_notes || '—')}</td>
+        <td data-label="Refund" style="text-align: right;">
+          <div>${fmtMoney(r.refund_amount?.minor ?? 0)}</div>
+          <div style="font-size: 0.72rem; color: var(--admin-text-muted); margin-top: 2px;">Paid: ${fmtMoney(r.refund_paid?.minor ?? 0)} · Due: ${fmtMoney(r.refund_outstanding?.minor ?? 0)}</div>
+          ${r.refund_adjustment ? `<div style="font-size: 0.72rem; color: var(--admin-text-secondary); margin-top: 2px;">${r.refund_adjustment.kind === 'shipping' ? 'Shipping reimbursement' : 'Goodwill'}: ${fmtMoney(r.refund_adjustment.amount_minor)} — ${escapeHtml(r.refund_adjustment.reason)}</div>` : ''}
         </td>
-        <td data-label="Status" style="padding: 12px 8px;">
-          <span class="badge ${r.status === 'completed' ? 'badge-accent' : r.status === 'approved' ? 'badge-primary' : 'badge-neutral'}" style="font-size: 0.65rem; text-transform: capitalize;">
-            ${escapeHtml(r.status)}
-          </span>
-          <div style="font-size: 0.7rem; color: rgba(255,255,255,.65);">Requested ${r.quantity ?? '?'} · received ${r.received_quantity} · sellable ${r.sellable_quantity} · damaged ${r.damaged_quantity}</div>
-          ${r.inspection_state === 'legacy_review' ? '<div style="color: #FBBF24; font-size: .7rem;">Historical return needs reconciliation</div>' : ''}
+        <td data-label="Status">
+          ${azStatusBadge(r.status, { domain: 'return_status' })}
+          <div style="font-size: 0.72rem; color: var(--admin-text-muted); margin-top: 4px; font-variant-numeric: tabular-nums;">Req ${r.quantity ?? '—'} · Rec ${r.received_quantity} · Sellable ${r.sellable_quantity} · Damaged ${r.damaged_quantity}</div>
+          ${r.inspection_state === 'legacy_review' ? '<div style="color: #fbbf24; font-size: 0.72rem; margin-top: 2px;">Needs legacy stock reconciliation</div>' : ''}
         </td>
         <td data-label="Actions" style="padding: 12px 8px; text-align: right;">
           ${r.status === 'requested' ? `
@@ -2574,20 +2588,20 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       <div>
         <h3 style="font-size: 0.9375rem; font-weight: 700; margin-bottom: 12px;">Customer Return & Size Exchange Inquiries</h3>
         <form id="admin-return-filters" class="catalog-toolbar"><label>Return status<select name="status" class="admin-input"><option value="">All statuses</option>${['requested','approved','item_received','inspected_passed','completed','rejected'].map(s=>`<option value="${s}" ${s===returnsStatus?'selected':''}>${s}</option>`).join('')}</select></label><button type="submit" class="btn btn-secondary">Filter returns</button></form>
-        <div class="admin-returns-table-wrap" style="overflow-x: auto;">
-          <table class="admin-returns-table" style="width: 100%; border-collapse: collapse; text-align: left;">
+        <div class="az-table-wrap admin-returns-table-wrap">
+          <table class="az-table admin-returns-table">
             <thead>
-              <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.12); font-size: 0.75rem; color: rgba(255, 255, 255, 0.5); text-transform: uppercase;">
-                <th style="padding: 8px;">Return ID</th>
-                <th style="padding: 8px;">Type</th>
-                <th style="padding: 8px;">Reason</th>
-                <th style="padding: 8px;">Customer Explanation</th>
-                <th style="padding: 8px;">Refund Eligible</th>
-                <th style="padding: 8px;">Status</th>
-                <th style="padding: 8px; text-align: right;">Actions</th>
+              <tr>
+                <th>Return ID</th>
+                <th>Type</th>
+                <th>Reason</th>
+                <th>Customer note</th>
+                <th style="text-align: right;">Refund</th>
+                <th>Status</th>
+                <th style="text-align: right;">Actions</th>
               </tr>
             </thead>
-            <tbody>${rowsHtml.length ? rowsHtml : '<tr><td colspan="7" style="padding: 20px 8px; text-align: center; color: rgba(255,255,255,0.4);">No return requests filed.</td></tr>'}</tbody>
+            <tbody>${rowsHtml.length ? rowsHtml : '<tr><td colspan="7" class="az-table-empty">No return requests filed.</td></tr>'}</tbody>
           </table>
         </div>
       </div>

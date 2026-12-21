@@ -1,4 +1,5 @@
 import { escapeHtml } from '../../utils/dom.js';
+import { fmtDateTimeText } from '../../utils/adminFormat.js';
 import { formatPkr } from '../../utils/money.js';
 import {
   fetchPeriodFinancialReport,
@@ -747,7 +748,7 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
         if (requestId !== refreshId || !exportViewIsCurrent()) return;
         retryDelay = 3000;
         const markup = jobs.map(job => {
-          const stamp = escapeHtml(new Date(job.snapshot_at ?? job.created_at).toLocaleString());
+          const stamp = escapeHtml(fmtDateTimeText(job.snapshot_at ?? job.created_at));
           const states = {
             queued: 'Order CSV queued',
             running: 'Preparing order CSV',

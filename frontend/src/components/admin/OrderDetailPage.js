@@ -1,5 +1,6 @@
 import { escapeHtml, sanitizeMediaUrl } from '../../utils/dom.js';
 import { formatPkr, parseCatalogPkr } from '../../utils/money.js';
+import { fmtDateTimeText, fmtPhoneText, fmtLabelText } from '../../utils/adminFormat.js';
 import { adminPath, storefrontHomeUrl } from '../../utils/adminRouting.js';
 import {
   fetchAdminOrderDetail,
@@ -20,16 +21,7 @@ import {
 import { mountFundsReview, mountAccessRecovery } from './OrderEvidence.js';
 
 function formatDateTime(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return String(val);
-  return d.toLocaleString('en-PK', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return fmtDateTimeText(val);
 }
 
 function formatWhatsAppUrl(phone) {

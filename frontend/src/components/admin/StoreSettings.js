@@ -12,6 +12,8 @@ import {
   updateAdminPreferences,
   resetAdminPreferences,
 } from '../../utils/api.js';
+import { escapeHtml } from '../../utils/dom.js';
+import { fmtDateText, fmtDateTimeText } from '../../utils/adminFormat.js';
 
 const REASSURANCE_ICONS = [
   { id: 'truck', label: 'Delivery Truck' },
@@ -815,7 +817,7 @@ export function createStoreSettingsComponent() {
               <h3 class="set-card-title">${escapeHtml(pol.title)}</h3>
               <div style="font-size: 0.75rem; color: var(--admin-text-muted); margin-top: 2px;">
                 Status: <strong style="color: ${isPublished ? '#34D399' : '#FBBF24'}; text-transform: capitalize;">${pol.status}</strong>
-                ${pol.publishedAt ? ` • Last published: ${new Date(pol.publishedAt).toLocaleString()}` : ''}
+                ${pol.publishedAt ? ` · Last published: ${escapeHtml(fmtDateTimeText(pol.publishedAt))}` : ''}
               </div>
             </div>
 
@@ -1226,7 +1228,7 @@ export function createStoreSettingsComponent() {
                 ${auditLogs.map(log => `
                   <tr>
                     <td><span class="set-version-tag">v${log.version}</span></td>
-                    <td style="color: var(--admin-text-secondary); font-variant-numeric: tabular-nums; font-size: 0.75rem;">${new Date(log.created_at).toLocaleString()}</td>
+                    <td style="color: var(--admin-text-secondary); font-variant-numeric: tabular-nums; font-size: 0.75rem;">${escapeHtml(fmtDateTimeText(log.created_at))}</td>
                     <td style="color: #ffffff; font-weight: 500;">${escapeHtml(log.change_reason || '—')}</td>
                     <td class="set-audit-fields">
                       ${Object.keys(log.changed_fields || {}).map(f => `<span style="display: inline-block; padding: 2px 6px; margin: 1px; border-radius: 3px; background: rgba(255, 255, 255, 0.05);">${escapeHtml(f)}</span>`).join('') || '—'}
@@ -1243,7 +1245,7 @@ export function createStoreSettingsComponent() {
               <div class="set-audit-card">
                 <div class="set-audit-header">
                   <span class="set-version-tag">Revision v${log.version}</span>
-                  <span class="set-audit-time">${new Date(log.created_at).toLocaleDateString()}</span>
+                  <span class="set-audit-time">${escapeHtml(fmtDateText(log.created_at))}</span>
                 </div>
                 <div class="set-audit-reason">${escapeHtml(log.change_reason || 'Configuration update')}</div>
                 <div class="set-audit-fields">
