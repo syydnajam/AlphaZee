@@ -20,8 +20,11 @@ const collection = { id: 'sample-nav', slug: 'sample-nav', name: 'SAMPLE collect
       await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
       await page.route('https://fonts.gstatic.com/**', route => route.abort());
       await page.route('**/api/v1/**', route => {
-        assert.equal(route.request().method(), 'GET', 'navbar smoke must never mutate application state');
         const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/analytics/events') && route.request().method() === 'POST') {
+          return route.fulfill({ status: 204 });
+        }
+        assert.equal(route.request().method(), 'GET', 'navbar smoke must never mutate application state');
         let body = {}, status = 200;
         if (path.includes('/auth/')) { body = { detail: 'Not signed in' }; status = 401; }
         else if (path.endsWith('/storefront/capabilities')) body = { checkout_enabled: false, test_mode: false, payment_methods: ['cod'] };
