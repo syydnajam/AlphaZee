@@ -89,6 +89,11 @@ export function initApp() {
       return { type: 'collections' };
     }
 
+    // Order tracking deep link: /track?order=AZ-...
+    if (path === '/track') {
+      return { type: 'track', orderNumber: params.get('order') || '' };
+    }
+
     return { type: 'home' };
   }
 
@@ -229,6 +234,16 @@ export function initApp() {
       main.appendChild(catalogPage.element);
       catalogPage.load({ collectionId: route.collectionId });
       scrollToTop();
+    } else if (route.type === 'track') {
+      productPage.destroy();
+      collectionsPage.destroy();
+      collectionProductsPage.destroy();
+      catalogPage.destroy();
+      main.appendChild(hero);
+      main.appendChild(collections);
+      main.appendChild(featuredProducts.element);
+      document.title = 'Track Order — AlphaZee';
+      orderTracking.open(route.orderNumber || '');
     } else {
       productPage.destroy();
       collectionsPage.destroy();

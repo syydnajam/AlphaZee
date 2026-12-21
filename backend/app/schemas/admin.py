@@ -106,11 +106,32 @@ class AdminOrderCustomerSummarySchema(BaseModel):
     is_blacklisted: bool = False
 
 
+class AdminOrderAccessGrantItem(BaseModel):
+    """Non-secret audit view of a customer order access grant."""
+
+    id: uuid.UUID
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: Optional[datetime] = None
+    issue_note: Optional[str] = None
+    issued_by_username: Optional[str] = None
+
+
+class AdminOrderAccessSummarySchema(BaseModel):
+    """Active/revoked private access grant summary for an order."""
+
+    active_grant_count: int = 0
+    revoked_grant_count: int = 0
+    latest_expires_at: Optional[datetime] = None
+    recent_grants: list[AdminOrderAccessGrantItem] = Field(default_factory=list)
+
+
 class AdminOrderDetailResponse(OrderResponseSchema):
     """Full enriched order detail response for `/orders/:id`."""
 
     lines: list[AdminOrderLineDetailSchema]
     customer_summary: Optional[AdminOrderCustomerSummarySchema] = None
+    access_summary: Optional[AdminOrderAccessSummarySchema] = None
     shipping_rule_snapshot: Optional[dict[str, Any]] = None
     payment_instructions_reference: Optional[str] = None
     payment_review_note: Optional[str] = None

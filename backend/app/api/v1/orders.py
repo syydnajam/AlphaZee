@@ -144,22 +144,27 @@ def start_checkout_session(request: Request, response: Response):
 
 def _order_to_response(order: Order, *, newly_created: bool = False) -> OrderResponseSchema:
     """Serialize SQLAlchemy Order into detailed Pydantic response."""
-    lines = [
-        OrderLineResponseSchema(
-            id=line.id,
-            fulfillment_kind=line.fulfillment_kind,
-            replacement_return_id=line.replacement_return_id,
-            variant_id=line.variant_id,
-            product_title=line.product_title_snapshot,
-            variant_sku=line.variant_sku_snapshot,
-            size=line.variant_size_snapshot,
-            color=line.variant_color_snapshot,
-            unit_price=CurrencyAmount.from_minor(line.unit_price_minor),
-            quantity=line.quantity,
-            line_total=CurrencyAmount.from_minor(line.line_total_minor),
+    lines = []
+    for line in order.lines:
+        variant = getattr(line, "variant", None)
+        product = getattr(variant, "product", None) if variant is not None else None
+        lines.append(
+            OrderLineResponseSchema(
+                id=line.id,
+                fulfillment_kind=line.fulfillment_kind,
+                replacement_return_id=line.replacement_return_id,
+                variant_id=line.variant_id,
+                product_title=line.product_title_snapshot,
+                variant_sku=line.variant_sku_snapshot,
+                size=line.variant_size_snapshot,
+                color=line.variant_color_snapshot,
+                image_url=getattr(product, "image_url", None) if product is not None else None,
+                product_slug=getattr(product, "slug", None) if product is not None else None,
+                unit_price=CurrencyAmount.from_minor(line.unit_price_minor),
+                quantity=line.quantity,
+                line_total=CurrencyAmount.from_minor(line.line_total_minor),
+            )
         )
-        for line in order.lines
-    ]
 
     receipts = [] if newly_created else [
         PaymentReceiptResponseSchema(

@@ -8,7 +8,7 @@ import secrets
 import uuid
 
 from fastapi import HTTPException, Request, Response
-from sqlalchemy import case, delete, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -124,12 +124,14 @@ def _consume_attempts(db: Session, scopes: tuple[tuple[str, int], ...]) -> None:
 
 def exchange_access_code(db: Session, *, order_number: str, code: str,
                          request: Request, response: Response) -> Order:
-    consume_access_attempt(db, request, order_number)
-    if not re.fullmatch(r'[A-Za-z0-9_-]{43}', code):
+    normalized_number = order_number.strip().upper()
+    clean_code = code.strip()
+    consume_access_attempt(db, request, normalized_number)
+    if not re.fullmatch(r'[A-Za-z0-9_-]{43}', clean_code):
         raise HTTPException(404, 'Order access unavailable')
     row = db.execute(select(Order, OrderAccessGrant).join(
         OrderAccessGrant, OrderAccessGrant.order_id == Order.id).where(
-        Order.order_number == order_number.strip(), OrderAccessGrant.code_hash == _hash(code),
+        func.upper(Order.order_number) == normalized_number, OrderAccessGrant.code_hash == _hash(clean_code),
         OrderAccessGrant.revoked_at.is_(None), OrderAccessGrant.expires_at > _now())).first()
     if row is None:
         raise HTTPException(404, 'Order access unavailable')
@@ -156,7 +158,7 @@ def require_order_access(db: Session, request: Request, order_id: uuid.UUID | No
     if order_id is not None:
         stmt = stmt.where(Order.id == order_id)
     if order_number is not None:
-        stmt = stmt.where(Order.order_number == order_number.strip())
+        stmt = stmt.where(func.upper(Order.order_number) == order_number.strip().upper())
     order = db.scalar(stmt)
     if order is None:
         raise HTTPException(404, 'Order access unavailable')

@@ -13679,3 +13679,87 @@ body.admin-body-lock {
 
 
 
+
+/* ── Customer Tracking & Access Code Card (OrderDetailPage) ─────────────── */
+.ord-detail-mini-badge.is-good {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.35);
+}
+.ord-access-meta-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.ord-access-link-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-surface-2, rgba(255, 255, 255, 0.03));
+}
+.ord-access-link-code {
+  font-size: 0.74rem;
+  color: var(--admin-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ord-access-gen-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ord-access-note-input {
+  flex: 1 1 170px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  border-radius: 6px;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--admin-text);
+}
+.ord-access-secret-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ord-access-secret-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: #4ade80;
+}
+.ord-access-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--admin-border);
+}
+.ord-access-code-row code {
+  font-size: 0.75rem;
+  word-break: break-all;
+  color: var(--admin-text);
+}
+.ord-access-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

@@ -90,6 +90,8 @@ class OrderLineResponseSchema(BaseModel):
     variant_sku: str = Field(description="Variant SKU snapshot")
     size: Optional[str] = None
     color: Optional[str] = None
+    image_url: Optional[str] = None
+    product_slug: Optional[str] = None
     unit_price: CurrencyAmount
     quantity: int
     line_total: CurrencyAmount
@@ -244,6 +246,7 @@ class OrderCreateResponseSchema(OrderResponseSchema):
 
 
 class OrderAccessExchangeRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     order_number: str = Field(min_length=3, max_length=50)
     access_code: str = Field(min_length=43, max_length=43)
 

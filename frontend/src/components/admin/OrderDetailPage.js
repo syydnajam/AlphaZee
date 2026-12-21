@@ -16,6 +16,7 @@ import {
   previewLegacyShipmentStock,
   reconcileLegacyShipmentStock,
   cancelOrder,
+  recoverAdminOrderAccess,
   revokeAdminOrderAccess,
 } from '../../utils/api.js';
 import { mountFundsReview, mountAccessRecovery } from './OrderEvidence.js';
@@ -24,11 +25,26 @@ function formatDateTime(val) {
   return fmtDateTimeText(val);
 }
 
-function formatWhatsAppUrl(phone) {
+function formatWhatsAppUrl(phone, text = '') {
   const digits = String(phone || '').replace(/\D+/g, '');
   if (!digits) return '#';
   const intl = digits.startsWith('0') ? `92${digits.slice(1)}` : digits;
-  return `https://wa.me/${intl}`;
+  return text ? `https://wa.me/${intl}?text=${encodeURIComponent(text)}` : `https://wa.me/${intl}`;
+}
+
+function buildCustomerTrackingMessage(order, accessCode, trackingLink, shipment = null) {
+  const lines = [
+    `Assalam-o-Alaikum ${order.customer_name || 'Customer'},`,
+    `Here are your private AlphaZee order tracking details:`,
+    `Order Number: ${order.order_number}`,
+    `Access Code: ${accessCode}`,
+    `Track your order here: ${trackingLink}`,
+  ];
+  if (shipment?.tracking_number) {
+    lines.push(`Courier: ${shipment.courier_name || shipment.courier_code} (${shipment.tracking_number})`);
+  }
+  lines.push('Keep your Access Code private. Thank you for shopping with AlphaZee!');
+  return lines.join('\n');
 }
 
 async function copyText(text) {
@@ -186,6 +202,8 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
   let currentOrder = null;
   let lightboxUrl = null;
   let actionFeedback = '';
+  let issuedAccessCode = '';
+  let issuingAccessCode = false;
 
   const isAlive = () => !destroyed && isCurrent();
 
@@ -234,6 +252,20 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
     const shippingRule = order.shipping_rule_snapshot || null;
     const storeBase = storefrontHomeUrl();
     const pdpBase = storeBase.endsWith('/') ? storeBase : `${storeBase}/`;
+    const trackingBase = storeBase.replace(/\/+$/, '');
+    const trackingLink = `${trackingBase}/track?order=${encodeURIComponent(order.order_number || '')}`;
+    const accessSummary = order.access_summary || null;
+    const activeGrantCount = accessSummary?.active_grant_count ?? 0;
+    const shareMessage = issuedAccessCode
+      ? buildCustomerTrackingMessage(order, issuedAccessCode, trackingLink, shipment)
+      : '';
+    const waShareUrl = issuedAccessCode
+      ? formatWhatsAppUrl(order.customer_phone, shareMessage)
+      : formatWhatsAppUrl(order.customer_phone);
+    const emailSubject = `AlphaZee Order Tracking — ${order.order_number || ''}`;
+    const emailShareUrl = order.customer_email
+      ? `mailto:${encodeURIComponent(order.customer_email)}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(shareMessage)}`
+      : `mailto:?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(shareMessage)}`;
 
     const totalMinor = order.total?.minor ?? 0;
     const acqCostMinor = order.total_acquisition_cost_minor;
@@ -529,6 +561,60 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
               ${order.customer_notes ? `<div class="ord-detail-note-quote">Delivery note: ${escapeHtml(order.customer_notes)}</div>` : ''}
             </section>
 
+            <section class="ord-detail-card" id="ord-detail-tracking-card">
+              <div class="ord-detail-card-head">
+                <h3>Customer Tracking &amp; Access Code</h3>
+                <span class="ord-detail-mini-badge ${activeGrantCount > 0 ? 'is-good' : ''}">
+                  ${activeGrantCount > 0 ? `${activeGrantCount} active` : 'No active code'}
+                </span>
+              </div>
+              <p class="ord-detail-muted" style="margin-bottom: 10px;">
+                For privacy, codes are hashed in the database. Generate a fresh code to send to the customer via WhatsApp or Email.
+              </p>
+              <div class="ord-access-meta-row">
+                <span class="ord-detail-muted">Tracking Link</span>
+                <div class="ord-access-link-wrap">
+                  <code class="ord-access-link-code">${escapeHtml(trackingLink)}</code>
+                  <button type="button" class="ord-action-btn" id="ord-access-copy-link" data-tooltip="Copy tracking link" title="Copy tracking link" aria-label="Copy tracking link">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  </button>
+                </div>
+              </div>
+              ${accessSummary?.latest_expires_at ? `
+                <div class="ord-detail-muted" style="margin-bottom: 10px;">
+                  Latest active code expires ${escapeHtml(formatDateTime(accessSummary.latest_expires_at))}
+                </div>
+              ` : ''}
+              <div class="ord-access-gen-row">
+                <input type="text" id="ord-access-note-input" class="ord-access-note-input" value="Verified customer tracking share" minlength="10" maxlength="500" aria-label="Verification note for issuing access code" placeholder="Verification reason (min 10 chars)" />
+                <button type="button" class="btn btn-primary btn-sm" id="ord-access-generate-btn" ${issuingAccessCode ? 'disabled' : ''}>
+                  ${issuingAccessCode ? 'Generating…' : (issuedAccessCode ? 'Regenerate Code' : 'Generate Access Code')}
+                </button>
+              </div>
+              ${issuedAccessCode ? `
+                <div class="ord-access-secret-box" role="region" aria-label="Generated private access code">
+                  <div class="ord-access-secret-head">
+                    <strong>Private Access Code (shown once)</strong>
+                    <button type="button" class="invd-copy-btn" id="ord-access-clear-btn">Clear</button>
+                  </div>
+                  <div class="ord-access-code-row">
+                    <code id="ord-access-code-value">${escapeHtml(issuedAccessCode)}</code>
+                    <button type="button" class="btn btn-secondary btn-sm" id="ord-access-copy-code">Copy Code</button>
+                  </div>
+                  <div class="ord-access-share-actions">
+                    <a class="btn btn-primary btn-sm" id="ord-access-send-wa" href="${escapeHtml(waShareUrl)}" target="_blank" rel="noopener noreferrer">WhatsApp Customer</a>
+                    <a class="btn btn-secondary btn-sm" id="ord-access-send-email" href="${escapeHtml(emailShareUrl)}">Email Customer</a>
+                    <button type="button" class="btn btn-secondary btn-sm" id="ord-access-copy-msg">Copy Message</button>
+                  </div>
+                </div>
+              ` : ''}
+              ${activeGrantCount > 0 ? `
+                <div style="margin-top: 10px; display: flex; justify-content: flex-end;">
+                  <button type="button" class="btn btn-secondary btn-sm btn-revoke-order-access" data-order-id="${escapeHtml(order.id)}">Revoke Active Codes</button>
+                </div>
+              ` : ''}
+            </section>
+
             <section class="ord-detail-card">
               <div class="ord-detail-card-head">
                 <h3>Shipping Address</h3>
@@ -646,6 +732,53 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
     }
 
     const workflowPanel = container.querySelector('#ord-detail-workflow-panel');
+
+    container.querySelector('#ord-access-copy-link')?.addEventListener('click', () => {
+      globalThis.navigator?.clipboard?.writeText?.(trackingLink).catch(() => {});
+      actionFeedback = 'Tracking link copied.';
+      renderOrder(order);
+    });
+
+    container.querySelector('#ord-access-generate-btn')?.addEventListener('click', async () => {
+      const noteInput = container.querySelector('#ord-access-note-input');
+      const note = (noteInput?.value || '').trim() || 'Verified customer tracking share';
+      if (note.length < 10) {
+        showAlert('Enter a verification note of at least 10 characters.');
+        return;
+      }
+      issuingAccessCode = true;
+      renderOrder(order);
+      try {
+        const res = await recoverAdminOrderAccess(order.id, note);
+        issuedAccessCode = res.access_code || '';
+        actionFeedback = 'Private access code generated. Share it directly via WhatsApp or Email.';
+        await load();
+      } catch (err) {
+        showAlert(err.message || 'Could not generate access code.');
+      } finally {
+        issuingAccessCode = false;
+        if (currentOrder && isAlive()) renderOrder(currentOrder);
+      }
+    });
+
+    container.querySelector('#ord-access-clear-btn')?.addEventListener('click', () => {
+      issuedAccessCode = '';
+      renderOrder(order);
+    });
+
+    container.querySelector('#ord-access-copy-code')?.addEventListener('click', () => {
+      if (!issuedAccessCode) return;
+      globalThis.navigator?.clipboard?.writeText?.(issuedAccessCode).catch(() => {});
+      actionFeedback = 'Private access code copied.';
+      renderOrder(order);
+    });
+
+    container.querySelector('#ord-access-copy-msg')?.addEventListener('click', () => {
+      if (!shareMessage) return;
+      globalThis.navigator?.clipboard?.writeText?.(shareMessage).catch(() => {});
+      actionFeedback = 'Customer tracking message copied.';
+      renderOrder(order);
+    });
 
     container.querySelectorAll('.btn-recover-order-access').forEach(b => b.addEventListener('click', () => {
       if (!isAlive() || !workflowPanel) return;

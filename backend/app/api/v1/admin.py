@@ -992,7 +992,7 @@ def get_order_detail(
 
         enriched_lines.append(
             AdminOrderLineDetailSchema(
-                **base_line.model_dump(),
+                **base_line.model_dump(exclude={"product_slug", "image_url"}),
                 product_id=product.id if product else None,
                 product_slug=product.slug if product else None,
                 image_url=_resolve_line_image_url(product, line.variant_id, media_by_product),
@@ -1061,11 +1061,45 @@ def get_order_detail(
             + returned_cogs
         )
 
+    from app.models.order_access import OrderAccessGrant
+    from app.models.suppliers import UserAccount
+    from app.schemas.admin import AdminOrderAccessGrantItem, AdminOrderAccessSummarySchema
+
+    now_utc = datetime.now(timezone.utc)
+    grant_rows = db.execute(
+        select(OrderAccessGrant, UserAccount.auth_subject)
+        .outerjoin(UserAccount, UserAccount.id == OrderAccessGrant.issued_by_user_id)
+        .where(OrderAccessGrant.order_id == order.id)
+        .order_by(OrderAccessGrant.created_at.desc())
+    ).all()
+    active_grants = [
+        g for g, _uname in grant_rows
+        if g.revoked_at is None and g.expires_at > now_utc
+    ]
+    revoked_grants = [g for g, _uname in grant_rows if g.revoked_at is not None]
+    access_summary = AdminOrderAccessSummarySchema(
+        active_grant_count=len(active_grants),
+        revoked_grant_count=len(revoked_grants),
+        latest_expires_at=max((g.expires_at for g in active_grants), default=None),
+        recent_grants=[
+            AdminOrderAccessGrantItem(
+                id=g.id,
+                created_at=g.created_at,
+                expires_at=g.expires_at,
+                revoked_at=g.revoked_at,
+                issue_note=g.issue_note,
+                issued_by_username=uname.split(':', 1)[-1] if uname else None,
+            )
+            for g, uname in grant_rows[:5]
+        ],
+    )
+
     base_data = base.model_dump()
     base_data["lines"] = enriched_lines
     return AdminOrderDetailResponse(
         **base_data,
         customer_summary=customer_summary,
+        access_summary=access_summary,
         shipping_rule_snapshot=order.shipping_rule_snapshot,
         payment_instructions_reference=order.payment_instructions_reference,
         payment_review_note=order.payment_review_note,
