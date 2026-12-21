@@ -188,6 +188,9 @@ export function fetchOwnerMedia(params = {}) {
   return request(`/admin/media?${new URLSearchParams(params)}`);
 }
 export function fetchOwnerMediaAsset(id) { return request(`/admin/media/${encodeURIComponent(id)}`); }
+export function fetchOwnerMediaDetail(id) { return request(`/admin/media/${encodeURIComponent(id)}/detail`); }
+export function fetchMediaStorageSummary() { return request('/admin/media/storage-summary'); }
+export function rebuildMediaVariants(id) { return ownerCatalogWrite(`/admin/media/${encodeURIComponent(id)}/rebuild-variants`, {}); }
 export function saveProductMedia(id, payload) { return ownerCatalogWrite(`/admin/media/products/${encodeURIComponent(id)}`, payload); }
 export function attachProductMedia(id, payload) { return ownerCatalogWrite(`/admin/media/products/${encodeURIComponent(id)}/attach`, payload); }
 export function detachProductMedia(id, payload) { return ownerCatalogWrite(`/admin/media/products/${encodeURIComponent(id)}/detach`, payload); }

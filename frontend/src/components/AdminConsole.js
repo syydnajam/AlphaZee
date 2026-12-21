@@ -1,6 +1,6 @@
 import { createOverlay } from '../utils/overlay.js';
 import { createBrandLogo } from './BrandLogo.js';
-import { adminPath, customerDetailId, inventoryDetailId, orderDetailId, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
+import { adminPath, customerDetailId, inventoryDetailId, mediaDetailId, orderDetailId, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
 import {
   fetchAdminOverview,
   fetchAdminInventory,
@@ -68,6 +68,7 @@ import { mountCustomerDetailPage } from './admin/CustomerDetailPage.js';
 import { mountOrderDetailPage } from './admin/OrderDetailPage.js';
 import { mountInventoryDetailPage } from './admin/InventoryDetailPage.js';
 import { mountOverviewCommandCenter } from './admin/OverviewCommandCenter.js';
+import { mountMediaDetailPage } from './admin/MediaDetailPage.js';
 import {
   fmtCode,
   fmtCount,
@@ -101,6 +102,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   let orderDetailView = null;
   let inventoryDetailView = null;
   let overviewView = null;
+  let mediaDetailView = null;
   let supplierDetailView = null;
   let pendingCatalogOptions = null;
   let stockHoldViews = [];
@@ -592,7 +594,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const onCustomerSubroute = tab === 'customers' && Boolean(customerDetailId(pathname));
       const onOrderSubroute = tab === 'orders' && Boolean(orderDetailId(pathname) || new URLSearchParams(window.location?.search || '').get('order_id'));
       const onInventorySubroute = tab === 'inventory' && Boolean(inventoryDetailId(pathname));
-      if (tab === activeTab && !onSupplierSubroute && !onCustomerSubroute && !onOrderSubroute && !onInventorySubroute) return;
+      const onMediaSubroute = tab === 'media' && Boolean(mediaDetailId(pathname));
+      if (tab === activeTab && !onSupplierSubroute && !onCustomerSubroute && !onOrderSubroute && !onInventorySubroute && !onMediaSubroute) return;
       if (page) { if (canLeave()) onNavigate(tab); return; }
       if (onSupplierSubroute) {
         if (!canLeave()) return;
@@ -619,6 +622,13 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         if (!canLeave()) return;
         dirty = false;
         navigatePath(adminPath('inventory'));
+        loadActiveTabData();
+        return;
+      }
+      if (onMediaSubroute) {
+        if (!canLeave()) return;
+        dirty = false;
+        navigatePath(adminPath('media'));
         loadActiveTabData();
         return;
       }
@@ -825,6 +835,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     orderDetailView?.destroy?.(); orderDetailView = null;
     inventoryDetailView?.destroy?.(); inventoryDetailView = null;
     overviewView?.destroy?.(); overviewView = null;
+    mediaDetailView?.destroy?.(); mediaDetailView = null;
     supplierDetailView?.destroy?.(); supplierDetailView = null;
     dirty = false;
     contentArea.innerHTML = '<div style="text-align: center; color: rgba(255, 255, 255, 0.5); padding: 40px 0;">Loading data...</div>';
@@ -1008,20 +1019,72 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       } else if (activeTab === 'settings') {
         await renderSettingsTab(contentArea, view);
       } else if (['products', 'collections', 'media', 'hero'].includes(activeTab)) {
-        const catalogOpts = activeTab === 'products' && pendingCatalogOptions ? pendingCatalogOptions : {};
-        pendingCatalogOptions = null;
-        catalogView = mountCatalogSection(activeTab, contentArea, {
-          ...catalogOpts,
-          isCurrent: () => view === viewGeneration && authenticated,
-          setDirty: value => { if (view === viewGeneration) dirty = value; },
-          canLeave,
-          onNavigate: (tab, payload) => {
-            activeTab = tab;
-            updateNavigation();
-            renderTab();
-          },
-        });
-        await catalogView.ready;
+        const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
+        const targetMediaId = activeTab === 'media' ? mediaDetailId(pathname) : null;
+        if (targetMediaId) {
+          mediaDetailView = mountMediaDetailPage(contentArea, targetMediaId, {
+            isCurrent: () => view === viewGeneration && authenticated,
+            onBack: () => {
+              if (!canLeave()) return;
+              dirty = false;
+              navigatePath(adminPath('media'));
+              loadActiveTabData();
+            },
+            onSelectMedia: nextId => {
+              if (!nextId) return;
+              navigatePath(adminPath(`media/${encodeURIComponent(nextId)}`));
+              loadActiveTabData();
+            },
+            onOpenProduct: productId => {
+              if (!productId) return;
+              pendingCatalogOptions = { productId };
+              navigatePath(adminPath('products'));
+              activeTab = 'products';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onOpenCollections: () => {
+              navigatePath(adminPath('collections'));
+              activeTab = 'collections';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onOpenHero: () => {
+              navigatePath(adminPath('hero'));
+              activeTab = 'hero';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onOpenSettings: () => {
+              navigatePath(adminPath('settings'));
+              activeTab = 'settings';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            showAlert: message => showSessionMessage(message),
+          });
+          await mediaDetailView.ready;
+        } else {
+          const catalogOpts = activeTab === 'products' && pendingCatalogOptions ? pendingCatalogOptions : {};
+          pendingCatalogOptions = null;
+          catalogView = mountCatalogSection(activeTab, contentArea, {
+            ...catalogOpts,
+            isCurrent: () => view === viewGeneration && authenticated,
+            setDirty: value => { if (view === viewGeneration) dirty = value; },
+            canLeave,
+            onOpenMediaDetail: assetId => {
+              if (!assetId) return;
+              navigatePath(adminPath(`media/${encodeURIComponent(assetId)}`));
+              loadActiveTabData();
+            },
+            onNavigate: (tab, payload) => {
+              activeTab = tab;
+              updateNavigation();
+              renderTab();
+            },
+          });
+          await catalogView.ready;
+        }
       } else {
         contentArea.innerHTML = '<section class="admin-empty-state"><h3>Section not found</h3><p>Choose a section from the owner navigation.</p></section>';
       }

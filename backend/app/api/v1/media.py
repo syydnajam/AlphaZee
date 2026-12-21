@@ -12,9 +12,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import settings
 from app.database import get_db
 from app.dependencies.auth import require_owner_session, require_session_token, OwnerPrincipal
-from app.models.media import CatalogUpload, MediaAsset
+import math
+from app.models.catalog import Collection, Product, Variant
+from app.models.media import CatalogUpload, HeroSlide, MediaAsset, ProductMedia
+from app.models.store_settings import StoreSettings
 from app.models.suppliers import UserAccount
 from app.schemas.media import (
+    AdminMediaDetailResponse, MediaDerivativeInfo, MediaDuplicateItem,
+    MediaUsageCollectionItem, MediaUsageHeroSlideItem, MediaUsagePosterVideoItem,
+    MediaUsageProductItem, ServerTelemetrySnapshot,
     ProductMediaCommand, CollectionMediaCommand, PosterCommand, StrictCommand,
     AttachMediaCommand, DetachMediaCommand, ReorderMediaCommand, SetRolesCommand,
     HeroSlideCreateCommand, HeroSlideUpdateCommand, HeroSlideReorderCommand,
@@ -23,6 +29,7 @@ from app.schemas.media import (
 from app.services import media as service
 from app.services import media_storage as storage
 from app.services import cache
+from app.services.server_telemetry import get_server_telemetry
 from app.services.http_cache import etag_matches
 from app.services.catalog_blob import BLOCK_SIZE, CatalogOriginals, managed_blob_service
 from app.services.owner_catalog import CatalogError, product_response, collection_response
@@ -254,6 +261,289 @@ def remove(asset_id: str, payload: StrictCommand, db: Session = Depends(get_db))
     result = persist(db, lambda: service.delete_asset(db, asset_id, payload), lambda res: res)
     service.warm_admin_recent_media_cache(db)
     return result
+
+
+@router.get('/storage-summary', response_model=ServerTelemetrySnapshot)
+def storage_summary(db: Session = Depends(get_db)):
+    return ServerTelemetrySnapshot(**get_server_telemetry(db, include_media_breakdown=True))
+
+
+def _format_aspect_ratio(w: int, h: int) -> str:
+    if w <= 0 or h <= 0:
+        return '—'
+    g = math.gcd(w, h)
+    rw, rh = w // g, h // g
+    if rw > 40 or rh > 40:
+        ratio = round(w / h, 2)
+        return f'{ratio}:1'
+    return f'{rw}:{rh}'
+
+
+@router.get('/{asset_id}/detail', response_model=AdminMediaDetailResponse)
+def media_detail(asset_id: str, db: Session = Depends(get_db)):
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None or asset.state != 'ready':
+        raise HTTPException(404, 'Media not found')
+
+    pub = service.public_asset(asset)
+    telemetry = get_server_telemetry(db, include_media_breakdown=True)
+
+    # Master file & WebP derivatives disk inspection
+    master_exists = False
+    master_disk_bytes = asset.byte_size
+    try:
+        mpath = storage.object_path(asset.storage_key)
+        if mpath.is_file():
+            master_exists = True
+            master_disk_bytes = int(mpath.stat().st_size)
+    except CatalogError:
+        pass
+
+    variant_key = asset.storage_key if asset.kind == 'image' else None
+    if not variant_key and asset.poster_id:
+        poster_asset = db.get(MediaAsset, asset.poster_id)
+        if poster_asset and poster_asset.state == 'ready':
+            variant_key = poster_asset.storage_key
+
+    derivatives: list[MediaDerivativeInfo] = []
+    derivatives_total = 0
+    for vname, spec in storage.VARIANT_SPECS.items():
+        exists = False
+        vbytes: int | None = None
+        savings_pct: float | None = None
+        if variant_key:
+            try:
+                vpath = storage.variant_path(variant_key, vname)
+                if vpath.is_file():
+                    exists = True
+                    vbytes = int(vpath.stat().st_size)
+                    derivatives_total += vbytes
+                    if master_disk_bytes > 0:
+                        savings_pct = round((1.0 - (vbytes / master_disk_bytes)) * 100.0, 1)
+            except CatalogError:
+                pass
+        derivatives.append(
+            MediaDerivativeInfo(
+                variant=vname,
+                max_dim=spec['max_dim'],
+                quality=spec['quality'],
+                exists=exists,
+                byte_size=vbytes,
+                savings_pct=savings_pct,
+                url=f'/api/v1/media/{asset.id}/content?variant={vname}',
+            )
+        )
+
+    total_footprint = master_disk_bytes + derivatives_total
+    media_total_bytes = telemetry.get('media_total_bytes') or 0
+    disk_total_bytes = telemetry.get('disk_total_bytes') or 0
+    share_media = round((total_footprint / media_total_bytes) * 100.0, 2) if media_total_bytes > 0 else 0.0
+    share_disk = round((total_footprint / disk_total_bytes) * 100.0, 4) if disk_total_bytes > 0 else 0.0
+
+    # Uploader & CatalogUpload provenance
+    uploader = db.get(UserAccount, asset.creator_id)
+    uploaded_by_name = (uploader.display_name or uploader.auth_subject) if uploader else None
+    upload_row = db.get(CatalogUpload, asset.id)
+
+    # Product usages
+    pm_rows = db.execute(
+        select(ProductMedia, Product, Variant)
+        .join(Product, Product.id == ProductMedia.product_id)
+        .outerjoin(Variant, Variant.id == ProductMedia.variant_id)
+        .where(ProductMedia.asset_id == asset.id)
+        .order_by(Product.title.asc(), ProductMedia.display_order.asc())
+    ).all()
+    product_usages = [
+        MediaUsageProductItem(
+            link_id=pm.id,
+            product_id=prod.id,
+            product_title=prod.title or 'Untitled draft',
+            product_slug=prod.slug,
+            product_status=prod.status,
+            role=pm.role,
+            variant_id=pm.variant_id,
+            variant_sku=var.sku if var else None,
+            variant_label=' / '.join(v for v in (var.color, var.size) if v) if var else None,
+            alt_text=pm.alt_text or '',
+            display_order=pm.display_order,
+        )
+        for pm, prod, var in pm_rows
+    ]
+
+    # Collection usages
+    col_rows = db.scalars(
+        select(Collection).where(
+            (Collection.image_media_id == asset.id) | (Collection.hover_image_media_id == asset.id)
+        )
+    ).all()
+    collection_usages: list[MediaUsageCollectionItem] = []
+    for col in col_rows:
+        if col.image_media_id == asset.id:
+            collection_usages.append(
+                MediaUsageCollectionItem(
+                    collection_id=col.id,
+                    collection_name=col.name,
+                    collection_slug=col.slug,
+                    is_active=col.is_active,
+                    role='primary',
+                )
+            )
+        if col.hover_image_media_id == asset.id:
+            collection_usages.append(
+                MediaUsageCollectionItem(
+                    collection_id=col.id,
+                    collection_name=col.name,
+                    collection_slug=col.slug,
+                    is_active=col.is_active,
+                    role='hover_image',
+                )
+            )
+
+    # Hero Slide usages
+    hero_rows = db.scalars(
+        select(HeroSlide).where(
+            (HeroSlide.image_asset_id == asset.id)
+            | (HeroSlide.video_asset_id == asset.id)
+            | (HeroSlide.poster_asset_id == asset.id)
+        )
+    ).all()
+    hero_usages: list[MediaUsageHeroSlideItem] = []
+    for hs in hero_rows:
+        for attr, role_name in (('image_asset_id', 'hero_image'), ('video_asset_id', 'hero_video'), ('poster_asset_id', 'hero_poster')):
+            if getattr(hs, attr) == asset.id:
+                hero_usages.append(
+                    MediaUsageHeroSlideItem(
+                        slide_id=hs.id,
+                        title=hs.title,
+                        display_order=hs.display_order,
+                        is_enabled=hs.is_enabled,
+                        role=role_name,
+                    )
+                )
+
+    # Videos using this image as poster
+    poster_videos = db.scalars(
+        select(MediaAsset).where(MediaAsset.poster_id == asset.id, MediaAsset.state == 'ready')
+    ).all()
+    poster_video_usages = [
+        MediaUsagePosterVideoItem(
+            asset_id=pv.id,
+            original_name=pv.original_name,
+            thumb_url=service.public_asset(pv).get('thumb_url'),
+        )
+        for pv in poster_videos
+    ]
+
+    # Store Logo check
+    used_as_store_logo = bool(
+        db.scalar(select(StoreSettings.id).where(StoreSettings.logo_media_id == asset.id))
+    )
+
+    # Duplicate checksum matches
+    dup_rows = db.scalars(
+        select(MediaAsset)
+        .where(
+            MediaAsset.checksum == asset.checksum,
+            MediaAsset.id != asset.id,
+            MediaAsset.state == 'ready',
+        )
+        .order_by(MediaAsset.created_at.desc())
+        .limit(10)
+    ).all()
+    duplicates = [
+        MediaDuplicateItem(
+            asset_id=d.id,
+            original_name=d.original_name,
+            byte_size=d.byte_size,
+            created_at=d.created_at,
+            thumb_url=service.public_asset(d).get('thumb_url'),
+        )
+        for d in dup_rows
+    ]
+
+    total_refs = (
+        len(product_usages)
+        + len(collection_usages)
+        + len(hero_usages)
+        + len(poster_video_usages)
+        + (1 if used_as_store_logo else 0)
+    )
+
+    megapixels = round((asset.width * asset.height) / 1_000_000, 2) if asset.kind == 'image' else None
+    est_bitrate = (
+        int(round((asset.byte_size * 8) / asset.duration_ms))
+        if asset.kind == 'video' and asset.duration_ms and asset.duration_ms > 0
+        else None
+    )
+
+    return AdminMediaDetailResponse(
+        id=asset.id,
+        original_name=asset.original_name,
+        kind=asset.kind,
+        content_type=asset.content_type,
+        byte_size=asset.byte_size,
+        checksum=asset.checksum,
+        width=asset.width,
+        height=asset.height,
+        aspect_ratio=_format_aspect_ratio(asset.width, asset.height),
+        megapixels=megapixels,
+        duration_ms=asset.duration_ms,
+        estimated_bitrate_kbps=est_bitrate,
+        state=asset.state,
+        edit_version=asset.edit_version,
+        focal_x=pub['focal_x'],
+        focal_y=pub['focal_y'],
+        zoom_scale=pub['zoom_scale'],
+        poster_id=asset.poster_id,
+        url=pub['url'],
+        thumb_url=pub.get('thumb_url'),
+        card_url=pub.get('card_url'),
+        stage_url=pub.get('stage_url'),
+        full_url=pub.get('full_url'),
+        zoom_url=pub.get('zoom_url'),
+        storage_key=asset.storage_key,
+        master_file_exists=master_exists,
+        master_disk_bytes=master_disk_bytes,
+        derivatives_total_bytes=derivatives_total,
+        total_footprint_bytes=total_footprint,
+        share_of_media_pct=share_media,
+        share_of_disk_pct=share_disk,
+        derivatives=derivatives,
+        created_at=asset.created_at,
+        uploaded_by_name=uploaded_by_name,
+        upload_attempts=upload_row.attempts if upload_row else None,
+        upload_finished_at=upload_row.finished_at if upload_row else None,
+        total_references=total_refs,
+        used_as_store_logo=used_as_store_logo,
+        product_usages=product_usages,
+        collection_usages=collection_usages,
+        hero_usages=hero_usages,
+        poster_video_usages=poster_video_usages,
+        duplicates=duplicates,
+        server_telemetry=ServerTelemetrySnapshot(**telemetry),
+    )
+
+
+@router.post('/{asset_id}/rebuild-variants', response_model=AdminMediaDetailResponse)
+def rebuild_variants(asset_id: str, db: Session = Depends(get_db)):
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None or asset.state != 'ready':
+        raise HTTPException(404, 'Media not found')
+    key = asset.storage_key if asset.kind == 'image' else None
+    if not key and asset.poster_id:
+        poster_asset = db.get(MediaAsset, asset.poster_id)
+        if poster_asset and poster_asset.state == 'ready':
+            key = poster_asset.storage_key
+    if not key:
+        raise HTTPException(400, 'No image or video poster available to generate WebP derivatives')
+    try:
+        storage.delete_variants(key)
+        for vname in storage.VARIANT_SPECS:
+            storage.ensure_image_variant(key, vname)
+    except CatalogError as err:
+        raise HTTPException(err.status, err.detail) from None
+    service.evict_media_metadata_cache(asset.id, db=db)
+    return media_detail(asset_id, db=db)
 
 
 @router.get('/{asset_id}')

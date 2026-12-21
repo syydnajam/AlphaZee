@@ -2542,6 +2542,7 @@ export function mountCatalogSection(section, container, context) {
           </div>
         </div>
 
+        <div id="media-server-capacity-bar" class="medd-capacity-strip" style="display:none;"></div>
         <div id="catalog-upload-box" style="display:none;"></div>
         <div id="catalog-upload-queue"></div>
 
@@ -2591,6 +2592,22 @@ export function mountCatalogSection(section, container, context) {
     });
 
     renderLibraryCards();
+    if (typeof api.fetchMediaStorageSummary === 'function') {
+      api.fetchMediaStorageSummary().then(stats => {
+        const bar = query('#media-server-capacity-bar');
+        if (!bar || !current() || !stats) return;
+        bar.style.display = 'flex';
+        const freeStr = formatBytes(stats.disk_free_bytes || 0);
+        const totalStr = formatBytes(stats.disk_total_bytes || 0);
+        const libStr = formatBytes(stats.media_total_bytes || 0);
+        const ramAvail = formatBytes(stats.ram_available_bytes || 0);
+        bar.innerHTML = `
+          <span><strong>Server Disk Free:</strong> ${esc(freeStr)} / ${esc(totalStr)} (${Number(100 - (stats.disk_used_pct || 0)).toFixed(1)}% free)</span>
+          <span><strong>Media Library:</strong> ${esc(libStr)} (${stats.media_total_assets || 0} files)</span>
+          <span><strong>RAM Available:</strong> ${esc(ramAvail)}</span>
+        `;
+      }).catch(() => {});
+    }
   }
 
   function renderLibraryCards() {
@@ -2632,7 +2649,7 @@ export function mountCatalogSection(section, container, context) {
       const dimsStr = `${asset.width} × ${asset.height}`;
 
       return `
-        <article class="media-row" data-library-asset="${asset.id}">
+        <article class="media-row is-clickable" data-library-asset="${asset.id}" tabindex="0" role="link" aria-label="Inspect ${esc(asset.original_name)}">
           <!-- Preview -->
           <div class="media-cell-preview">
             ${renderMediaThumbnail(asset)}
@@ -2854,6 +2871,24 @@ export function mountCatalogSection(section, container, context) {
       btn.addEventListener('click', () => {
         editingAssetId = null;
         renderLibraryCards();
+      });
+    });
+
+    // Wire row click to open Media Detail Page (skip interactive buttons/inputs)
+    node.querySelectorAll('.media-row[data-library-asset]').forEach(row => {
+      const assetId = row.getAttribute('data-library-asset');
+      if (!assetId) return;
+      const openAsset = () => context.onOpenMediaDetail?.(assetId);
+      row.addEventListener('click', event => {
+        if (event.target?.closest?.('button, input, select, a, .media-name-edit, .media-poster-editor')) return;
+        openAsset();
+      });
+      row.addEventListener('keydown', event => {
+        if (event.target !== row) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openAsset();
+        }
       });
     });
 
