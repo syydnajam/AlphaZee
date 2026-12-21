@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from app.database import get_db
 from app.dependencies.checkout import require_checkout_enabled
@@ -144,10 +144,20 @@ def start_checkout_session(request: Request, response: Response):
 
 def _order_to_response(order: Order, *, newly_created: bool = False) -> OrderResponseSchema:
     """Serialize SQLAlchemy Order into detailed Pydantic response."""
+    variant_media_by_id: dict[int, tuple[str | None, str | None]] = {}
+    variant_ids = [line.variant_id for line in order.lines if line.variant_id is not None]
+    if variant_ids and (sess := object_session(order)) is not None:
+        from app.models.catalog import Product
+        for vid, img_url, pslug in sess.execute(
+            select(Variant.id, Product.image_url, Product.slug)
+            .join(Product, Product.id == Variant.product_id)
+            .where(Variant.id.in_(variant_ids))
+        ):
+            variant_media_by_id[vid] = (img_url, pslug)
+
     lines = []
     for line in order.lines:
-        variant = getattr(line, "variant", None)
-        product = getattr(variant, "product", None) if variant is not None else None
+        img_url, pslug = variant_media_by_id.get(line.variant_id, (None, None))
         lines.append(
             OrderLineResponseSchema(
                 id=line.id,
@@ -158,8 +168,8 @@ def _order_to_response(order: Order, *, newly_created: bool = False) -> OrderRes
                 variant_sku=line.variant_sku_snapshot,
                 size=line.variant_size_snapshot,
                 color=line.variant_color_snapshot,
-                image_url=getattr(product, "image_url", None) if product is not None else None,
-                product_slug=getattr(product, "slug", None) if product is not None else None,
+                image_url=img_url,
+                product_slug=pslug,
                 unit_price=CurrencyAmount.from_minor(line.unit_price_minor),
                 quantity=line.quantity,
                 line_total=CurrencyAmount.from_minor(line.line_total_minor),
