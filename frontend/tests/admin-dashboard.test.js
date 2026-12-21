@@ -93,7 +93,8 @@ test('section parsing distinguishes admin root, reports, hero and unknown paths'
   assert.equal(adminSection('/admin/'), 'overview');
   assert.equal(adminSection('/admin/reports'), 'reports');
   assert.equal(adminSection('/admin/hero'), 'hero');
-  assert.equal(adminSection('/admin/orders/extra'), 'not-found');
+  assert.equal(adminSection('/admin/orders/ord-1'), 'orders');
+  assert.equal(adminSection('/admin/orders/extra/more'), 'not-found');
   assert.equal(adminSection('/administrator'), 'not-found');
 });
 
@@ -105,7 +106,7 @@ test('stock hold order query survives dashboard initialization and session resto
   const dashboard = initAdminDashboard(); await dashboard.ready;
   assert.equal(location.pathname,'/admin/orders');
   assert.equal(location.search,'?order_id=sample-order');
-  assert.ok(calls.some(url => url.includes('/admin/orders?') && url.includes('order_id=sample-order')));
+  assert.ok(calls.some(url => url.includes('/admin/orders/sample-order')));
   dashboard.destroy();
 });
 

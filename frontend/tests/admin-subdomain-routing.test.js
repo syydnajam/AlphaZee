@@ -6,6 +6,7 @@ import {
   adminPath,
   adminSection,
   customerDetailId,
+  orderDetailId,
   normalizeAdminSubdomainPath,
   supplierDetailHandle,
   supplierLedgerHandle,
@@ -49,13 +50,17 @@ test('adminSection resolves root-level and legacy /admin paths on admin subdomai
   assert.equal(adminSection('/admin/suppliers/vendor-1', 'admin.alphazee.tech'), 'suppliers');
   assert.equal(adminSection('/customers/cust-42', 'admin.alphazee.tech'), 'customers');
   assert.equal(adminSection('/admin/customers/cust-42', 'admin.alphazee.tech'), 'customers');
+  assert.equal(adminSection('/orders/ord-42', 'admin.alphazee.tech'), 'orders');
+  assert.equal(adminSection('/admin/orders/ord-42', 'admin.alphazee.tech'), 'orders');
   assert.equal(adminSection('/admin', 'admin.alphazee.tech'), 'overview');
   assert.equal(adminSection('/admin/orders', 'admin.alphazee.tech'), 'orders');
   assert.equal(adminSection('/unknown-page', 'admin.alphazee.tech'), 'not-found');
-  assert.equal(adminSection('/orders/extra', 'admin.alphazee.tech'), 'not-found');
+  assert.equal(adminSection('/orders/extra/more', 'admin.alphazee.tech'), 'not-found');
 
   assert.equal(adminSection('/admin', 'localhost'), 'overview');
   assert.equal(adminSection('/admin/orders', 'localhost'), 'orders');
+  assert.equal(adminSection('/admin/orders/ord-42', 'localhost'), 'orders');
+  assert.equal(adminSection('/orders/ord-42', 'localhost'), 'not-found');
   assert.equal(adminSection('/admin/suppliers/vendor-1', 'localhost'), 'suppliers');
   assert.equal(adminSection('/admin/customers/cust-42', 'localhost'), 'customers');
   assert.equal(adminSection('/customers/cust-42', 'localhost'), 'not-found');
@@ -93,6 +98,15 @@ test('customerDetailId extracts decoded ID in both routing modes', () => {
   assert.equal(customerDetailId('/customers/cust%2042', 'localhost'), null);
   assert.equal(customerDetailId('/customers', 'admin.alphazee.tech'), null);
   assert.equal(customerDetailId('/admin/customers', 'localhost'), null);
+});
+
+test('orderDetailId extracts decoded ID in both routing modes', () => {
+  assert.equal(orderDetailId('/orders/ord%2042', 'admin.alphazee.tech'), 'ord 42');
+  assert.equal(orderDetailId('/admin/orders/ord%2042', 'admin.alphazee.tech'), 'ord 42');
+  assert.equal(orderDetailId('/admin/orders/ord%2042', 'localhost'), 'ord 42');
+  assert.equal(orderDetailId('/orders/ord%2042', 'localhost'), null);
+  assert.equal(orderDetailId('/orders', 'admin.alphazee.tech'), null);
+  assert.equal(orderDetailId('/admin/orders', 'localhost'), null);
 });
 
 test('storefrontHomeUrl links back to root storefront from admin subdomain', () => {

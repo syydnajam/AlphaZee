@@ -1,6 +1,6 @@
 import { createOverlay } from '../utils/overlay.js';
 import { createBrandLogo } from './BrandLogo.js';
-import { adminPath, customerDetailId, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
+import { adminPath, customerDetailId, orderDetailId, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
 import {
   fetchAdminOverview,
   fetchAdminInventory,
@@ -65,6 +65,7 @@ import { renderFinancialReports } from './admin/FinancialReports.js';
 import { createStoreSettingsComponent } from './admin/StoreSettings.js';
 import { mountCustomersDirectory } from './admin/CustomersDirectory.js';
 import { mountCustomerDetailPage } from './admin/CustomerDetailPage.js';
+import { mountOrderDetailPage } from './admin/OrderDetailPage.js';
 
 export function createAdminConsoleModal({ page = false, initialTab = 'overview', onNavigate = () => {}, onNavigatePath = null } = {}) {
   const modal = document.createElement('div');
@@ -81,6 +82,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   let viewGeneration = 0;
   let catalogView = null;
   let customersView = null;
+  let orderDetailView = null;
   let supplierDetailView = null;
   let pendingCatalogOptions = null;
   let stockHoldViews = [];
@@ -570,7 +572,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
       const onSupplierSubroute = tab === 'suppliers' && Boolean(supplierLedgerHandle(pathname) || supplierDetailHandle(pathname));
       const onCustomerSubroute = tab === 'customers' && Boolean(customerDetailId(pathname));
-      if (tab === activeTab && !onSupplierSubroute && !onCustomerSubroute) return;
+      const onOrderSubroute = tab === 'orders' && Boolean(orderDetailId(pathname) || new URLSearchParams(window.location?.search || '').get('order_id'));
+      if (tab === activeTab && !onSupplierSubroute && !onCustomerSubroute && !onOrderSubroute) return;
       if (page) { if (canLeave()) onNavigate(tab); return; }
       if (onSupplierSubroute) {
         if (!canLeave()) return;
@@ -583,6 +586,13 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         if (!canLeave()) return;
         dirty = false;
         navigatePath(adminPath('customers'));
+        loadActiveTabData();
+        return;
+      }
+      if (onOrderSubroute) {
+        if (!canLeave()) return;
+        dirty = false;
+        navigatePath(adminPath('orders'));
         loadActiveTabData();
         return;
       }
@@ -786,6 +796,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     stockHoldViews.forEach(v => v.destroy()); stockHoldViews = [];
     catalogView?.destroy(); catalogView = null;
     customersView?.destroy(); customersView = null;
+    orderDetailView?.destroy?.(); orderDetailView = null;
     supplierDetailView?.destroy?.(); supplierDetailView = null;
     dirty = false;
     contentArea.innerHTML = '<div style="text-align: center; color: rgba(255, 255, 255, 0.5); padding: 40px 0;">Loading data...</div>';
@@ -794,11 +805,72 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       if (activeTab === 'overview') {
         await renderOverviewTab(contentArea, view);
       } else if (activeTab === 'orders') {
-        await renderOrdersTab(contentArea, view);
+        const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
+        const queryOrderId = (typeof window !== 'undefined' && window.location?.search)
+          ? new URLSearchParams(window.location.search).get('order_id')
+          : null;
+        const targetOrderId = orderDetailId(pathname) || queryOrderId;
+        if (targetOrderId) {
+          orderDetailView = mountOrderDetailPage(contentArea, targetOrderId, {
+            isCurrent: () => view === viewGeneration && authenticated,
+            onBackToOrders: () => {
+              if (!canLeave()) return;
+              dirty = false;
+              navigatePath(adminPath('orders'));
+              loadActiveTabData();
+            },
+            onOpenCustomer: customerId => {
+              if (!customerId || !canLeave()) return;
+              dirty = false;
+              navigatePath(adminPath(`customers/${encodeURIComponent(customerId)}`));
+              activeTab = 'customers';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onOpenProduct: (productId, order) => {
+              if (!productId || !canLeave()) return;
+              dirty = false;
+              pendingCatalogOptions = {
+                initialProductId: productId,
+                returnLabel: `Order ${order?.order_number || targetOrderId}`,
+                onReturn: () => {
+                  navigatePath(adminPath(`orders/${encodeURIComponent(targetOrderId)}`));
+                  activeTab = 'orders';
+                  updateNavigation();
+                  loadActiveTabData();
+                },
+              };
+              activeTab = 'products';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onOpenSupplier: handle => {
+              if (!handle || !canLeave()) return;
+              dirty = false;
+              navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}`));
+              activeTab = 'suppliers';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onOpenDispatch: (oid, opener) => openDispatchModal(oid, opener),
+            onOpenSettlement: (sid, opener) => openSettlement(sid, opener, view),
+            showAlert: message => showSessionMessage(message),
+          });
+          await orderDetailView.ready;
+        } else {
+          await renderOrdersTab(contentArea, view);
+        }
       } else if (activeTab === 'customers') {
         const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
         const custId = customerDetailId(pathname);
-        const openOrder = (_orderId, orderNumber) => {
+        const openOrder = (orderId, orderNumber) => {
+          if (orderId) {
+            navigatePath(adminPath(`orders/${encodeURIComponent(orderId)}`));
+            activeTab = 'orders';
+            updateNavigation();
+            loadActiveTabData();
+            return;
+          }
           ordersSearch = orderNumber || '';
           ordersStatus = '';
           ordersPage = 1;
@@ -928,6 +1000,20 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     }
   }
 
+  function openDispatchModal(orderId, opener) {
+    dispatchOpener = opener;
+    const modalEl = modal.querySelector('#admin-dispatch-modal');
+    const idInput = modal.querySelector('#dispatch-order-id');
+    if (modalEl && idInput) {
+      modal.querySelector('#admin-dispatch-form').reset();
+      modal.querySelector('#dispatch-error').style.display = 'none';
+      idInput.value = orderId;
+      modalEl.style.display = 'flex';
+      setPageBackgroundInert(true);
+      modal.querySelector('#dispatch-courier-code').focus();
+    }
+  }
+
   async function openSettlement(shipmentId, opener, view) {
     if(opener.disabled || !authenticated || view!==viewGeneration || !canLeave())return;
     const request=++settlementGeneration;
@@ -1053,7 +1139,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const isPaid = o.payment_status === 'verified';
 
       return `
-        <tr>
+        <tr class="ord-row-clickable" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
           <td>
             <div class="ord-id-num">${escapeHtml(o.order_number)}</div>
             ${orderEvidence(o)}
@@ -1092,7 +1178,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const isPaid = o.payment_status === 'verified';
 
       return `
-        <div class="ord-card">
+        <div class="ord-card is-clickable" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
           <div class="ord-card-top">
             <div>
               <div class="ord-id-num">${escapeHtml(o.order_number)}</div>
@@ -1561,20 +1647,31 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
+    container.querySelectorAll('.ord-action-group, .admin-order-evidence').forEach(el => {
+      el.addEventListener('click', e => e.stopPropagation());
+    });
+
+    const navigateToOrder = orderId => {
+      if (!orderId || !isCurrent() || !canLeave()) return;
+      navigatePath(adminPath(`orders/${encodeURIComponent(orderId)}`));
+      loadActiveTabData();
+    };
+
+    container.querySelectorAll('.ord-row-clickable, .ord-card.is-clickable').forEach(el => {
+      el.addEventListener('click', () => {
+        navigateToOrder(el.getAttribute('data-order-id'));
+      });
+      el.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          navigateToOrder(el.getAttribute('data-order-id'));
+        }
+      });
+    });
+
     container.querySelectorAll('.btn-dispatch-order').forEach(b => {
       b.addEventListener('click', () => {
-        dispatchOpener = b;
-        const orderId = b.getAttribute('data-order-id');
-        const modalEl = modal.querySelector('#admin-dispatch-modal');
-        const idInput = modal.querySelector('#dispatch-order-id');
-        if (modalEl && idInput) {
-          modal.querySelector('#admin-dispatch-form').reset();
-          modal.querySelector('#dispatch-error').style.display = 'none';
-          idInput.value = orderId;
-          modalEl.style.display = 'flex';
-          setPageBackgroundInert(true);
-          modal.querySelector('#dispatch-courier-code').focus();
-        }
+        openDispatchModal(b.getAttribute('data-order-id'), b);
       });
     });
     container.querySelectorAll('.btn-mark-delivered').forEach(b => b.addEventListener('click', async () => {

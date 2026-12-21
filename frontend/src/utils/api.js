@@ -610,6 +610,10 @@ export async function fetchAdminOrders({ status = null, page = 1, pageSize = 20,
   return request(`/admin/orders?${query.toString()}`);
 }
 
+export async function fetchAdminOrderDetail(orderId) {
+  return request(`/admin/orders/${encodeURIComponent(orderId)}`);
+}
+
 export async function fetchAdminCustomers({
   search = '',
   cityZone = null,
