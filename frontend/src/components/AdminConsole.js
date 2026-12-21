@@ -1,6 +1,6 @@
 import { createOverlay } from '../utils/overlay.js';
 import { createBrandLogo } from './BrandLogo.js';
-import { adminPath, customerDetailId, orderDetailId, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
+import { adminPath, customerDetailId, inventoryDetailId, orderDetailId, storefrontHomeUrl, supplierDetailHandle, supplierLedgerHandle } from '../utils/adminRouting.js';
 import {
   fetchAdminOverview,
   fetchAdminInventory,
@@ -52,7 +52,7 @@ import {
   onOwnerSessionExpired,
   removeLegacyAdminCredentials,
 } from '../utils/api.js';
-import { escapeHtml } from '../utils/dom.js';
+import { escapeHtml, sanitizeMediaUrl } from '../utils/dom.js';
 import { formatPkr, parseCatalogPkr } from '../utils/money.js';
 import { mountCatalogSection } from './admin/CatalogWorkspace.js';
 import { mountStockHolds } from './admin/StockHolds.js';
@@ -66,6 +66,7 @@ import { createStoreSettingsComponent } from './admin/StoreSettings.js';
 import { mountCustomersDirectory } from './admin/CustomersDirectory.js';
 import { mountCustomerDetailPage } from './admin/CustomerDetailPage.js';
 import { mountOrderDetailPage } from './admin/OrderDetailPage.js';
+import { mountInventoryDetailPage } from './admin/InventoryDetailPage.js';
 import {
   fmtCode,
   fmtCount,
@@ -97,6 +98,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   let catalogView = null;
   let customersView = null;
   let orderDetailView = null;
+  let inventoryDetailView = null;
   let supplierDetailView = null;
   let pendingCatalogOptions = null;
   let stockHoldViews = [];
@@ -587,7 +589,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const onSupplierSubroute = tab === 'suppliers' && Boolean(supplierLedgerHandle(pathname) || supplierDetailHandle(pathname));
       const onCustomerSubroute = tab === 'customers' && Boolean(customerDetailId(pathname));
       const onOrderSubroute = tab === 'orders' && Boolean(orderDetailId(pathname) || new URLSearchParams(window.location?.search || '').get('order_id'));
-      if (tab === activeTab && !onSupplierSubroute && !onCustomerSubroute && !onOrderSubroute) return;
+      const onInventorySubroute = tab === 'inventory' && Boolean(inventoryDetailId(pathname));
+      if (tab === activeTab && !onSupplierSubroute && !onCustomerSubroute && !onOrderSubroute && !onInventorySubroute) return;
       if (page) { if (canLeave()) onNavigate(tab); return; }
       if (onSupplierSubroute) {
         if (!canLeave()) return;
@@ -607,6 +610,13 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         if (!canLeave()) return;
         dirty = false;
         navigatePath(adminPath('orders'));
+        loadActiveTabData();
+        return;
+      }
+      if (onInventorySubroute) {
+        if (!canLeave()) return;
+        dirty = false;
+        navigatePath(adminPath('inventory'));
         loadActiveTabData();
         return;
       }
@@ -811,6 +821,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     catalogView?.destroy(); catalogView = null;
     customersView?.destroy(); customersView = null;
     orderDetailView?.destroy?.(); orderDetailView = null;
+    inventoryDetailView?.destroy?.(); inventoryDetailView = null;
     supplierDetailView?.destroy?.(); supplierDetailView = null;
     dirty = false;
     contentArea.innerHTML = '<div style="text-align: center; color: rgba(255, 255, 255, 0.5); padding: 40px 0;">Loading data...</div>';
@@ -923,7 +934,64 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           });
         }
       } else if (activeTab === 'inventory') {
-        await renderInventoryTab(contentArea, view);
+        const pathname = (typeof window !== 'undefined' && window.location?.pathname) ? window.location.pathname : '';
+        const targetSvId = inventoryDetailId(pathname);
+        if (targetSvId) {
+          inventoryDetailView = mountInventoryDetailPage(contentArea, targetSvId, {
+            isCurrent: () => view === viewGeneration && authenticated,
+            onBack: () => {
+              if (!canLeave()) return;
+              dirty = false;
+              navigatePath(adminPath('inventory'));
+              loadActiveTabData();
+            },
+            onSelectVariant: nextId => {
+              if (!nextId) return;
+              navigatePath(adminPath(`inventory/${encodeURIComponent(nextId)}`));
+              loadActiveTabData();
+            },
+            onOpenOrder: orderId => {
+              if (!orderId) return;
+              navigatePath(adminPath(`orders/${encodeURIComponent(orderId)}`));
+              activeTab = 'orders';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onSelectCustomer: customerId => {
+              if (!customerId) return;
+              navigatePath(adminPath(`customers/${encodeURIComponent(customerId)}`));
+              activeTab = 'customers';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onSelectSupplier: handle => {
+              if (!handle) return;
+              navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}`));
+              activeTab = 'suppliers';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onSelectSupplierLedger: handle => {
+              if (!handle) return;
+              navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}/ledger`));
+              activeTab = 'suppliers';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            onOpenCatalog: productId => {
+              if (!productId) return;
+              pendingCatalogOptions = { productId };
+              navigatePath(adminPath('products'));
+              activeTab = 'products';
+              updateNavigation();
+              loadActiveTabData();
+            },
+            showAlert: message => showSessionMessage(message),
+          });
+          await inventoryDetailView.ready;
+        } else {
+          await renderInventoryTab(contentArea, view);
+        }
       } else if (activeTab === 'coupons') {
         await renderCouponsTab(contentArea, view);
       } else if (activeTab === 'returns') {
@@ -1757,12 +1825,24 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         return '#4ADE80';
       }
 
-      const desktopRowsHtml = filtered.map(it => `
-        <tr class="inv-row" data-id="${escapeHtml(it.supplier_variant_id)}">
+      const desktopRowsHtml = filtered.map(it => {
+        const thumbUrl = sanitizeMediaUrl(it.image_url, '/images/storefront-empty.svg');
+        const alertTag = it.has_open_shortage
+          ? '<span class="inv-alert-chip is-danger">Shortage</span>'
+          : it.ownership_review_required
+            ? '<span class="inv-alert-chip is-warn">Ownership review</span>'
+            : '';
+        return `
+        <tr class="inv-row inv-clickable" data-id="${escapeHtml(it.supplier_variant_id)}" tabindex="0" role="link" aria-label="Inspect ${escapeHtml(it.product_title)} ${escapeHtml(it.sku)}">
           <td style="font-weight: 600;">
-            <div class="inv-product-title">${escapeHtml(it.product_title)}</div>
-            <div style="font-size: 0.72rem; color: var(--admin-text-secondary); margin-top: 2px;">
-              ${escapeHtml(it.supplier_name || 'AlphaZee Direct')}
+            <div class="inv-prod-cell">
+              <img class="inv-thumb" src="${escapeHtml(thumbUrl)}" alt="" width="36" height="44" loading="lazy" />
+              <div>
+                <div class="inv-product-title">${escapeHtml(it.product_title)} ${alertTag}</div>
+                <div style="font-size: 0.72rem; color: var(--admin-text-secondary); margin-top: 2px;">
+                  ${escapeHtml(it.supplier_name || 'AlphaZee Direct')}
+                </div>
+              </div>
             </div>
           </td>
           <td>
@@ -1795,14 +1875,25 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             ${statusBadgeHtml(it.available_to_sell)}
           </td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
 
-      const mobileCardsHtml = filtered.map(it => `
-        <div class="inv-card" data-id="${escapeHtml(it.supplier_variant_id)}">
+      const mobileCardsHtml = filtered.map(it => {
+        const thumbUrl = sanitizeMediaUrl(it.image_url, '/images/storefront-empty.svg');
+        const alertTag = it.has_open_shortage
+          ? '<span class="inv-alert-chip is-danger">Shortage</span>'
+          : it.ownership_review_required
+            ? '<span class="inv-alert-chip is-warn">Ownership review</span>'
+            : '';
+        return `
+        <div class="inv-card inv-clickable" data-id="${escapeHtml(it.supplier_variant_id)}" tabindex="0" role="link" aria-label="Inspect ${escapeHtml(it.product_title)} ${escapeHtml(it.sku)}">
           <div class="inv-card-header">
-            <div>
-              <div class="inv-card-title">${escapeHtml(it.product_title)}</div>
-              <div class="inv-card-meta">${escapeHtml(it.supplier_name || 'AlphaZee Direct')} · ${escapeHtml([it.color, it.size].filter(Boolean).join(' / ') || 'Standard')}</div>
+            <div class="inv-prod-cell">
+              <img class="inv-thumb" src="${escapeHtml(thumbUrl)}" alt="" width="36" height="44" loading="lazy" />
+              <div>
+                <div class="inv-card-title">${escapeHtml(it.product_title)} ${alertTag}</div>
+                <div class="inv-card-meta">${escapeHtml(it.supplier_name || 'AlphaZee Direct')} · ${escapeHtml([it.color, it.size].filter(Boolean).join(' / ') || 'Standard')}</div>
+              </div>
             </div>
             ${statusBadgeHtml(it.available_to_sell)}
           </div>
@@ -1833,7 +1924,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             <div data-inventory-holds="${escapeHtml(it.supplier_variant_id)}"></div>
           </details>
         </div>
-      `).join('');
+      `;
+      }).join('');
 
       container.innerHTML = `
         <div class="inv-workspace">
@@ -1968,6 +2060,27 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         pill.addEventListener('click', () => {
           activeFilter = pill.dataset?.filter || pill.getAttribute('data-filter');
           renderInventoryView();
+        });
+      });
+
+      // Wire row/card click to open Inventory Detail Page (skip interactive stepper/details clicks)
+      container.querySelectorAll('.inv-clickable').forEach(el => {
+        const openDetail = () => {
+          const svId = el.getAttribute('data-id');
+          if (!svId) return;
+          navigatePath(adminPath(`inventory/${encodeURIComponent(svId)}`));
+          loadActiveTabData();
+        };
+        el.addEventListener('click', event => {
+          if (event.target?.closest?.('.inv-stepper, button, input, select, a, details, summary')) return;
+          openDetail();
+        });
+        el.addEventListener('keydown', event => {
+          if (event.target !== el) return;
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openDetail();
+          }
         });
       });
 

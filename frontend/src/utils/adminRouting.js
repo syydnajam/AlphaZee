@@ -39,6 +39,7 @@ export function adminSection(pathname, hostname) {
     if (/^\/suppliers\/[^/]+(?:\/ledger)?$/.test(normalized)) return 'suppliers';
     if (/^\/customers\/[^/]+$/.test(normalized)) return 'customers';
     if (/^\/orders\/[^/]+$/.test(normalized)) return 'orders';
+    if (/^\/inventory\/[^/]+$/.test(normalized)) return 'inventory';
     const section = normalized.slice(1);
     return ADMIN_SECTIONS.has(section) ? section : 'not-found';
   }
@@ -46,6 +47,7 @@ export function adminSection(pathname, hostname) {
   if (/^\/admin\/suppliers\/[^/]+(?:\/ledger)?$/.test(path)) return 'suppliers';
   if (/^\/admin\/customers\/[^/]+$/.test(path)) return 'customers';
   if (/^\/admin\/orders\/[^/]+$/.test(path)) return 'orders';
+  if (/^\/admin\/inventory\/[^/]+$/.test(path)) return 'inventory';
   const section = path.slice('/admin/'.length);
   return path.startsWith('/admin/') && ADMIN_SECTIONS.has(section) ? section : 'not-found';
 }
@@ -92,6 +94,19 @@ export function orderDetailId(pathname, hostname) {
   const match = isAdminSubdomain(hostname)
     ? raw.match(/^(?:\/admin)?\/orders\/([^/]+)$/)
     : raw.match(/^\/admin\/orders\/([^/]+)$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+export function inventoryDetailId(pathname, hostname) {
+  const raw = String(pathname || '').replace(/\/+$/, '');
+  const match = isAdminSubdomain(hostname)
+    ? raw.match(/^(?:\/admin)?\/inventory\/([^/]+)$/)
+    : raw.match(/^\/admin\/inventory\/([^/]+)$/);
   if (!match) return null;
   try {
     return decodeURIComponent(match[1]);

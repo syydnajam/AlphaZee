@@ -579,6 +579,14 @@ export async function fetchAdminInventory() {
   return request('/admin/inventory/summary');
 }
 
+export async function fetchAdminInventoryDetail(supplierVariantId, { eventsPage = 1, eventsPageSize = 25, eventsReason = '' } = {}) {
+  const query = new URLSearchParams();
+  query.set('events_page', String(eventsPage));
+  query.set('events_page_size', String(eventsPageSize));
+  if (eventsReason && eventsReason !== 'all') query.set('events_reason', eventsReason);
+  return request(`/admin/inventory/${encodeURIComponent(supplierVariantId)}?${query.toString()}`);
+}
+
 /**
  * Adjust physical stock with optimistic concurrency guard.
  * @param {Object} payload { supplier_variant_id, quantity_delta, expected_version, reason, reference_id }

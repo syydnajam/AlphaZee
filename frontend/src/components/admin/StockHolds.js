@@ -19,7 +19,7 @@ export function mountStockHolds(host, id, initial, isCurrent = () => true) {
     host.innerHTML = `<p>Physical <strong>${data.physical_on_hand}</strong> / Reserved <strong>${data.held_reservations}</strong> / Available <strong>${data.available_to_sell}</strong></p>
       <p>${data.held_reservations} units reserved across ${data.total} holds.</p>
       <ul>${data.holds.map(h => `<li>${h.quantity} units · ${esc(h.stage)}${h.legacy_stock_hold ? ' · legacy reconciliation required' : ''} · ${h.order_link
-        ? `<a class="admin-return-link" href="${adminPath(`orders?order_id=${encodeURIComponent(h.order_id)}`)}">Order #${esc(h.order_number)}</a>` : 'Order reference unavailable (retained legacy hold)'}</li>`).join('') || '<li>No active holds.</li>'}</ul>
+        ? `<a class="admin-return-link" href="${adminPath(`orders/${encodeURIComponent(h.order_id)}`)}">Order #${esc(h.order_number)}</a>` : 'Order reference unavailable (retained legacy hold)'}</li>`).join('') || '<li>No active holds.</li>'}</ul>
       <div class="catalog-toolbar"><button type="button" class="btn btn-secondary" data-holds-prev ${data.page <= 1 ? 'disabled' : ''}>Previous holds</button>
       <span>Page ${data.page}</span><button type="button" class="btn btn-secondary" data-holds-next ${data.page * data.page_size >= data.total ? 'disabled' : ''}>Next holds</button>
       <button type="button" class="btn btn-secondary" data-holds-refresh>Refresh holds</button></div><p role="status"></p>`;

@@ -62,7 +62,7 @@ test('holds paginate with private order links, legacy explanations and empty sta
   globalThis.fetch = async url => { calls.push(url); if (failed) throw new Error('SAMPLE offline'); return response({ ...initial, page:2, holds:[] }); };
   const view = mountStockHolds(host,'sample-link', initial);
   assert.match(host.innerHTML,/legacy reconciliation required/);
-  assert.equal(host.querySelector('a').href,'/admin/orders?order_id=sample-order');
+  assert.equal(host.querySelector('a').href,'/admin/orders/sample-order');
   assert.equal(host.querySelector('[data-holds-prev]').disabled,true);
   host.querySelector('[data-holds-refresh]').click(); await flush();
   assert.equal(host.querySelector('[data-holds-prev]').disabled,true);

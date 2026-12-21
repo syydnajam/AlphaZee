@@ -24,13 +24,15 @@ from app.api.v1.orders import _order_to_response
 from app.config import settings
 from app.services import cache
 from app.database import get_db
-from app.models.catalog import Variant, Product
+from app.models.catalog import Variant, Product, Collection
 from app.models.customers import Customer
-from app.models.inventory import InventoryBalance, StockReservation, SupplierVariant
+from app.models.inventory import InventoryBalance, StockEvent, StockReservation, SupplierVariant
 from app.models.media import ProductMedia
 from app.models.orders import Order, OrderLine, PaymentReceipt
+from app.models.owned_stock import OwnedStockAllocation, OwnedStockLot
 from app.models.returns import OrderReturn
 from app.services.payment_evidence import payment_evidence_response
+from app.queries.catalog_stock import public_availability as compute_public_availability, variant_stock as compute_variant_stock
 from app.queries.stock_rules import holding_predicate
 from app.models.shipments import Shipment, ShipmentAllocation
 from app.models.suppliers import Supplier, UserAccount
@@ -42,6 +44,7 @@ from app.queries.reservations import (
     get_inventory_summary as get_stock_summary,
 )
 from app.schemas.admin import (
+    AdminInventoryDetailResponse,
     AdminOrderCustomerSummarySchema,
     AdminOrderDetailResponse,
     AdminOrderLineDetailSchema,
@@ -49,8 +52,16 @@ from app.schemas.admin import (
     AdminOverviewMetricsResponse,
     CodRemittanceRequest,
     InventoryAdjustRequest,
+    InventoryHistoricalMappingItem,
+    InventoryHoldCustomerOrderItem,
     InventoryMetricResponse,
+    InventoryOwnedLotItem,
+    InventoryShortageItem,
+    InventorySiblingVariantItem,
+    InventoryStockEventItem,
     InventorySummaryResponse,
+    InventorySupplierCard,
+    InventoryVendorUserSummary,
     MarketingAttributionItemSchema,
     MarketingAttributionResponseSchema,
     OrderRtoInitiateRequest,
@@ -184,16 +195,38 @@ def get_inventory_summary_endpoint(db: Session = Depends(get_db)) -> InventorySu
         .options(
             joinedload(SupplierVariant.variant).joinedload(Variant.product),
             joinedload(SupplierVariant.supplier),
+            joinedload(SupplierVariant.balance),
         )
     )
     supplier_variants = db.scalars(stmt).unique().all()
     metrics = get_inventory_metrics_bulk(db, supplier_variants)
+
+    variants = [sv.variant for sv in supplier_variants if sv.variant is not None]
+    product_ids = list({v.product_id for v in variants if v.product_id})
+    media_by_product: dict[str, list[ProductMedia]] = {}
+    if product_ids:
+        for link in db.scalars(
+            select(ProductMedia)
+            .where(ProductMedia.product_id.in_(product_ids))
+            .order_by(ProductMedia.display_order.asc(), ProductMedia.id.asc())
+        ).all():
+            media_by_product.setdefault(link.product_id, []).append(link)
+
+    avail_map = compute_public_availability(db, variants) if variants else {}
+    open_shortage_pairs = set(
+        db.execute(
+            select(VendorStockShortage.vendor_id, VendorStockShortage.variant_id).where(
+                VendorStockShortage.status == "open"
+            )
+        ).all()
+    )
 
     items = []
     for sv in supplier_variants:
         summary = metrics[sv.id]
         variant = sv.variant
         product = variant.product if variant else None
+        balance = sv.balance
 
         items.append(
             InventoryMetricResponse(
@@ -209,12 +242,412 @@ def get_inventory_summary_endpoint(db: Session = Depends(get_db)) -> InventorySu
                 held_reservations=summary.held,
                 available_to_sell=summary.available,
                 version=summary.version,
+                product_id=product.id if product else None,
+                product_slug=product.slug if product else None,
+                image_url=_resolve_line_image_url(product, sv.variant_id, media_by_product),
+                supplier_handle=sv.supplier.slug if sv.supplier else None,
+                supplier_type=sv.supplier.supplier_type if sv.supplier else None,
+                supplier_cost_minor=sv.supplier_cost_minor,
+                retail_price_minor=variant.price_minor if variant else None,
+                public_availability=avail_map.get(sv.variant_id) if variant else None,
+                has_open_shortage=(sv.supplier_id, sv.variant_id) in open_shortage_pairs,
+                ownership_review_required=bool(balance and balance.ownership_review_required),
+                last_counted_at=balance.last_counted_at if balance else None,
             )
         )
 
     return InventorySummaryResponse(
         items=items,
         total_variants=len(items),
+    )
+
+
+@router.get(
+    "/inventory/{supplier_variant_id}",
+    response_model=AdminInventoryDetailResponse,
+    summary="Get full enriched inventory item detail with customer holds, supplier, lots, and audit events",
+)
+def get_inventory_detail_endpoint(
+    supplier_variant_id: uuid.UUID,
+    events_page: int = Query(1, ge=1),
+    events_page_size: int = Query(25, ge=1, le=100),
+    events_reason: Optional[str] = Query(None, max_length=50),
+    db: Session = Depends(get_db),
+) -> AdminInventoryDetailResponse:
+    sv = db.scalar(
+        select(SupplierVariant)
+        .where(SupplierVariant.id == supplier_variant_id)
+        .options(
+            joinedload(SupplierVariant.variant).joinedload(Variant.product).joinedload(Product.collection),
+            joinedload(SupplierVariant.supplier),
+            joinedload(SupplierVariant.balance),
+        )
+    )
+    if sv is None or sv.variant is None or sv.variant.product is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Inventory item {supplier_variant_id} not found",
+        )
+
+    variant = sv.variant
+    product = variant.product
+    supplier = sv.supplier
+    collection = product.collection
+
+    # Shared lock on balance for consistent physical/held/available numbers
+    balance = db.scalar(
+        select(InventoryBalance)
+        .where(InventoryBalance.supplier_variant_id == sv.id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    summary = get_stock_summary(db, sv.id)
+    vstock = compute_variant_stock(db, variant.id) or {}
+
+    # Product & variant media gallery
+    media_links = db.scalars(
+        select(ProductMedia)
+        .where(ProductMedia.product_id == product.id)
+        .order_by(ProductMedia.display_order.asc(), ProductMedia.id.asc())
+    ).all()
+    media_by_product = {product.id: media_links}
+    primary_image = _resolve_line_image_url(product, variant.id, media_by_product)
+    gallery_urls: list[str] = []
+    if primary_image:
+        gallery_urls.append(primary_image)
+    for link in media_links:
+        url = f"/api/v1/media/{link.asset_id}/content"
+        if url not in gallery_urls:
+            gallery_urls.append(url)
+    if getattr(product, "legacy_media", True) is not False:
+        for url in (product.image_url, product.hover_image_url):
+            if url and url not in gallery_urls:
+                gallery_urls.append(url)
+
+    # Margin & valuation calculations (exact integer minor units)
+    retail_minor = variant.price_minor
+    cost_minor = sv.supplier_cost_minor
+    unit_margin_minor: Optional[int] = None
+    margin_percent: Optional[float] = None
+    if retail_minor is not None and cost_minor is not None:
+        unit_margin_minor = retail_minor - cost_minor
+        if retail_minor > 0:
+            margin_percent = round((unit_margin_minor / retail_minor) * 100, 1)
+    stock_value_cost_minor = (summary.physical * cost_minor) if cost_minor is not None else None
+
+    # Active holds + recent closed reservations linked to Orders & Customers
+    def _build_hold_rows(where_clauses, limit=None):
+        q = (
+            select(
+                StockReservation,
+                Order.id,
+                Order.order_number,
+                Order.order_status,
+                Order.payment_method,
+                Order.payment_status,
+                Order.placed_at,
+                Customer.id,
+                Customer.full_name,
+                Customer.phone,
+                Customer.city,
+            )
+            .outerjoin(OrderLine, OrderLine.id == StockReservation.order_line_id)
+            .outerjoin(Order, Order.id == OrderLine.order_id)
+            .outerjoin(Customer, Customer.id == Order.customer_id)
+            .where(*where_clauses)
+        )
+        if limit is not None:
+            q = q.order_by(StockReservation.created_at.desc(), StockReservation.id.desc()).limit(limit)
+        else:
+            q = q.order_by(StockReservation.created_at.asc(), StockReservation.id.asc())
+        rows = db.execute(q).all()
+        res_ids = [r[0].id for r in rows]
+        owned_by_res: dict[uuid.UUID, int] = {}
+        if res_ids:
+            for rid, qty in db.execute(
+                select(OwnedStockAllocation.reservation_id, func.coalesce(func.sum(OwnedStockAllocation.quantity), 0))
+                .where(OwnedStockAllocation.reservation_id.in_(res_ids))
+                .group_by(OwnedStockAllocation.reservation_id)
+            ).all():
+                owned_by_res[rid] = int(qty or 0)
+        return [
+            InventoryHoldCustomerOrderItem(
+                reservation_id=res.id,
+                order_line_id=res.order_line_id,
+                quantity=res.quantity,
+                stage=res.stage,
+                legacy_stock_hold=res.legacy_stock_hold,
+                created_at=res.created_at,
+                closed_at=res.closed_at,
+                supplier_accepted_at=res.supplier_accepted_at,
+                payment_due_at=res.payment_due_at,
+                order_id=order_id,
+                order_number=order_number,
+                order_status=order_status,
+                payment_method=payment_method,
+                payment_status=payment_status,
+                order_placed_at=placed_at,
+                customer_id=customer_id,
+                customer_name=customer_name,
+                customer_phone=customer_phone,
+                customer_city=customer_city,
+                owned_lot_units=owned_by_res.get(res.id, 0),
+            )
+            for (
+                res,
+                order_id,
+                order_number,
+                order_status,
+                payment_method,
+                payment_status,
+                placed_at,
+                customer_id,
+                customer_name,
+                customer_phone,
+                customer_city,
+            ) in rows
+        ]
+
+    active_holds = _build_hold_rows(
+        [StockReservation.supplier_variant_id == sv.id, holding_predicate()],
+    )
+    recent_orders = _build_hold_rows(
+        [StockReservation.supplier_variant_id == sv.id, ~holding_predicate()],
+        limit=20,
+    )
+
+    # Owned stock lots
+    owned_lots_rows = db.scalars(
+        select(OwnedStockLot)
+        .where(OwnedStockLot.supplier_variant_id == sv.id, OwnedStockLot.remaining_quantity > 0)
+        .order_by(OwnedStockLot.created_at.asc(), OwnedStockLot.id.asc())
+    ).all()
+    owned_lots = [
+        InventoryOwnedLotItem(
+            id=lot.id,
+            source_ref=lot.source_ref,
+            remaining_quantity=lot.remaining_quantity,
+            unit_cost_minor=lot.unit_cost_minor,
+            created_at=lot.created_at,
+        )
+        for lot in owned_lots_rows
+    ]
+    owned_units_total = sum(lot.remaining_quantity for lot in owned_lots_rows)
+
+    # Vendor stock shortages (open + recent resolved/cancelled)
+    shortage_rows = db.scalars(
+        select(VendorStockShortage)
+        .where(
+            VendorStockShortage.variant_id == variant.id,
+            VendorStockShortage.vendor_id == supplier.id,
+        )
+        .order_by(VendorStockShortage.reported_at.desc())
+        .limit(15)
+    ).all()
+    open_shortages = [
+        InventoryShortageItem(
+            id=s.id,
+            vendor_id=s.vendor_id,
+            reported_count=s.reported_count,
+            held_reservations=s.held_reservations,
+            physical_on_hand_snapshot=s.physical_on_hand_snapshot,
+            status=s.status,
+            notes=s.notes,
+            reported_at=s.reported_at,
+            resolved_at=s.resolved_at,
+            resolution_note=s.resolution_note,
+        )
+        for s in shortage_rows
+        if s.status == "open"
+    ]
+    recent_shortages = [
+        InventoryShortageItem(
+            id=s.id,
+            vendor_id=s.vendor_id,
+            reported_count=s.reported_count,
+            held_reservations=s.held_reservations,
+            physical_on_hand_snapshot=s.physical_on_hand_snapshot,
+            status=s.status,
+            notes=s.notes,
+            reported_at=s.reported_at,
+            resolved_at=s.resolved_at,
+            resolution_note=s.resolution_note,
+        )
+        for s in shortage_rows
+        if s.status != "open"
+    ]
+
+    # Supplier & vendor users
+    vendor_users = db.scalars(
+        select(VendorUser)
+        .where(VendorUser.vendor_id == supplier.id)
+        .order_by(VendorUser.username.asc())
+    ).all()
+    supplier_card = InventorySupplierCard(
+        id=supplier.id,
+        handle=supplier.slug,
+        name=supplier.name,
+        supplier_type=supplier.supplier_type,
+        status=supplier.status,
+        whatsapp_number=supplier.whatsapp_number,
+        contact_name=supplier.contact_person,
+        city=supplier.city,
+        vendor_users=[
+            InventoryVendorUserSummary(
+                id=vu.id,
+                username=vu.username,
+                is_active=vu.is_active,
+                last_login_at=vu.last_login_at,
+            )
+            for vu in vendor_users
+        ],
+    )
+
+    # Sibling variants for the same product
+    sibling_svs = db.scalars(
+        select(SupplierVariant)
+        .join(Variant, Variant.id == SupplierVariant.variant_id)
+        .where(
+            Variant.product_id == product.id,
+            SupplierVariant.active.is_(True),
+        )
+        .options(joinedload(SupplierVariant.variant))
+        .order_by(Variant.color.asc(), Variant.size.asc(), Variant.id.asc())
+    ).unique().all()
+    sibling_metrics = get_inventory_metrics_bulk(db, sibling_svs) if sibling_svs else {}
+    sibling_variants = [
+        InventorySiblingVariantItem(
+            supplier_variant_id=sib.id,
+            variant_id=sib.variant_id,
+            sku=sib.variant.sku if sib.variant else "UNKNOWN",
+            size=sib.variant.size if sib.variant else None,
+            color=sib.variant.color if sib.variant else None,
+            physical_on_hand=sibling_metrics[sib.id].physical if sib.id in sibling_metrics else 0,
+            held_reservations=sibling_metrics[sib.id].held if sib.id in sibling_metrics else 0,
+            available_to_sell=sibling_metrics[sib.id].available if sib.id in sibling_metrics else 0,
+            is_active=bool(sib.variant.is_active) if sib.variant else False,
+        )
+        for sib in sibling_svs
+    ]
+
+    # Historical mappings (previous suppliers for this variant)
+    hist_svs = db.scalars(
+        select(SupplierVariant)
+        .where(SupplierVariant.variant_id == variant.id, SupplierVariant.id != sv.id)
+        .options(joinedload(SupplierVariant.supplier))
+        .order_by(SupplierVariant.updated_at.desc())
+    ).unique().all()
+    hist_metrics = get_inventory_metrics_bulk(db, hist_svs) if hist_svs else {}
+    historical_mappings = [
+        InventoryHistoricalMappingItem(
+            supplier_variant_id=h.id,
+            supplier_id=h.supplier_id,
+            supplier_handle=h.supplier.slug if h.supplier else "",
+            supplier_name=h.supplier.name if h.supplier else "Unknown",
+            supplier_status=h.supplier.status if h.supplier else "unknown",
+            supplier_cost_minor=h.supplier_cost_minor,
+            physical_on_hand=hist_metrics[h.id].physical if h.id in hist_metrics else 0,
+            held_reservations=hist_metrics[h.id].held if h.id in hist_metrics else 0,
+        )
+        for h in hist_svs
+    ]
+
+    # Paginated StockEvent audit log
+    event_filters = [StockEvent.supplier_variant_id == sv.id]
+    if events_reason and events_reason.strip() and events_reason.strip() != "all":
+        event_filters.append(StockEvent.reason == events_reason.strip())
+    events_total = db.scalar(select(func.count(StockEvent.id)).where(*event_filters)) or 0
+    event_rows = db.scalars(
+        select(StockEvent)
+        .where(*event_filters)
+        .options(joinedload(StockEvent.actor_user))
+        .order_by(StockEvent.occurred_at.desc(), StockEvent.id.desc())
+        .offset((events_page - 1) * events_page_size)
+        .limit(events_page_size)
+    ).unique().all()
+    actor_ids = [ev.actor_user_id for ev in event_rows if ev.actor_user_id]
+    vendor_actor_map: dict[uuid.UUID, str] = {}
+    if actor_ids:
+        for vu_user_id, vu_username in db.execute(
+            select(VendorUser.user_id, VendorUser.username).where(VendorUser.user_id.in_(actor_ids))
+        ).all():
+            vendor_actor_map[vu_user_id] = vu_username
+
+    stock_events = []
+    for ev in event_rows:
+        actor = ev.actor_user
+        actor_name = None
+        actor_role = None
+        if ev.actor_user_id and ev.actor_user_id in vendor_actor_map:
+            actor_name = f"@{vendor_actor_map[ev.actor_user_id]}"
+            actor_role = "vendor"
+        elif actor is not None:
+            actor_name = actor.display_name or actor.auth_subject or "Owner"
+            actor_role = "owner"
+        else:
+            actor_name = "System"
+            actor_role = "system"
+        stock_events.append(
+            InventoryStockEventItem(
+                id=ev.id,
+                previous_on_hand=ev.previous_on_hand,
+                new_on_hand=ev.new_on_hand,
+                delta=ev.delta,
+                reason=ev.reason,
+                notes=ev.notes,
+                source_ref=ev.source_ref,
+                occurred_at=ev.occurred_at,
+                actor_user_id=ev.actor_user_id,
+                actor_name=actor_name,
+                actor_role=actor_role,
+            )
+        )
+
+    return AdminInventoryDetailResponse(
+        supplier_variant_id=sv.id,
+        active=sv.active,
+        variant_id=variant.id,
+        sku=variant.sku,
+        size=variant.size,
+        color=variant.color,
+        variant_is_active=variant.is_active,
+        owner_availability=variant.availability.value,
+        public_availability=str(vstock.get("public_availability") or "unknown"),
+        readiness_reasons=list(vstock.get("readiness_reasons") or []),
+        retail_price_minor=retail_minor,
+        supplier_cost_minor=cost_minor,
+        unit_margin_minor=unit_margin_minor,
+        margin_percent=margin_percent,
+        stock_value_cost_minor=stock_value_cost_minor,
+        product_id=product.id,
+        product_slug=product.slug,
+        product_title=product.title or "Untitled draft",
+        product_status=product.status,
+        stock_management_source=product.stock_management_source,
+        collection_id=collection.id if collection else None,
+        collection_name=collection.name if collection else None,
+        collection_is_active=collection.is_active if collection else None,
+        image_url=primary_image,
+        gallery_urls=gallery_urls,
+        physical_on_hand=summary.physical,
+        held_reservations=summary.held,
+        available_to_sell=summary.available,
+        version=balance.version if balance else 0,
+        last_counted_at=balance.last_counted_at if balance else None,
+        ownership_review_required=bool(balance and balance.ownership_review_required),
+        supplier=supplier_card,
+        active_holds=active_holds,
+        recent_orders=recent_orders,
+        owned_lots=owned_lots,
+        owned_units_total=owned_units_total,
+        open_shortages=open_shortages,
+        recent_shortages=recent_shortages,
+        sibling_variants=sibling_variants,
+        historical_mappings=historical_mappings,
+        stock_events=stock_events,
+        events_total=events_total,
+        events_page=events_page,
+        events_page_size=events_page_size,
     )
 
 

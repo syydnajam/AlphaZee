@@ -36,6 +36,17 @@ class InventoryMetricResponse(BaseModel):
     held_reservations: int = Field(description="Units held by held/confirmed reservations or unreconciled legacy stock holds")
     available_to_sell: int = Field(description="Net available units for new orders (Physical - Held)")
     version: int = Field(description="Optimistic concurrency control version")
+    product_id: Optional[str] = None
+    product_slug: Optional[str] = None
+    image_url: Optional[str] = None
+    supplier_handle: Optional[str] = None
+    supplier_type: Optional[str] = None
+    supplier_cost_minor: Optional[int] = None
+    retail_price_minor: Optional[int] = None
+    public_availability: Optional[str] = None
+    has_open_shortage: bool = False
+    ownership_review_required: bool = False
+    last_counted_at: Optional[datetime] = None
 
 
 class InventorySummaryResponse(BaseModel):
@@ -456,6 +467,171 @@ class PaymentReviewResolutionRequest(BaseModel):
     funds_checked: Literal[True] = Field(description='Owner checked received and pending bank funds')
     resolution: Literal['payment_received', 'release_unpaid']
     note: str = Field(min_length=5, max_length=500)
+
+
+class InventoryHoldCustomerOrderItem(BaseModel):
+    """Reservation row enriched with linked order, customer, and owned-lot info."""
+
+    reservation_id: uuid.UUID
+    order_line_id: uuid.UUID
+    quantity: int
+    stage: str
+    legacy_stock_hold: bool = False
+    created_at: datetime
+    closed_at: Optional[datetime] = None
+    supplier_accepted_at: Optional[datetime] = None
+    payment_due_at: Optional[datetime] = None
+    order_id: Optional[uuid.UUID] = None
+    order_number: Optional[str] = None
+    order_status: Optional[str] = None
+    payment_method: Optional[str] = None
+    payment_status: Optional[str] = None
+    order_placed_at: Optional[datetime] = None
+    customer_id: Optional[uuid.UUID] = None
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    customer_city: Optional[str] = None
+    owned_lot_units: int = 0
+
+
+class InventoryStockEventItem(BaseModel):
+    """Immutable audit log entry for physical stock movements."""
+
+    id: uuid.UUID
+    previous_on_hand: int
+    new_on_hand: int
+    delta: int
+    reason: str
+    notes: Optional[str] = None
+    source_ref: Optional[str] = None
+    occurred_at: datetime
+    actor_user_id: Optional[uuid.UUID] = None
+    actor_name: Optional[str] = None
+    actor_role: Optional[str] = None
+
+
+class InventoryOwnedLotItem(BaseModel):
+    """AlphaZee-owned stock lot remaining on this supplier variant."""
+
+    id: uuid.UUID
+    source_ref: str
+    remaining_quantity: int
+    unit_cost_minor: int
+    created_at: datetime
+
+
+class InventoryShortageItem(BaseModel):
+    """Vendor stock shortage record."""
+
+    id: uuid.UUID
+    vendor_id: uuid.UUID
+    reported_count: int
+    held_reservations: int
+    physical_on_hand_snapshot: int
+    status: str
+    notes: Optional[str] = None
+    reported_at: datetime
+    resolved_at: Optional[datetime] = None
+    resolution_note: Optional[str] = None
+
+
+class InventorySiblingVariantItem(BaseModel):
+    """Sibling variant of the same product for quick switching."""
+
+    supplier_variant_id: uuid.UUID
+    variant_id: int
+    sku: str
+    size: Optional[str] = None
+    color: Optional[str] = None
+    physical_on_hand: int
+    held_reservations: int
+    available_to_sell: int
+    is_active: bool
+
+
+class InventoryVendorUserSummary(BaseModel):
+    """Vendor portal user summary."""
+
+    id: uuid.UUID
+    username: str
+    is_active: bool
+    last_login_at: Optional[datetime] = None
+
+
+class InventorySupplierCard(BaseModel):
+    """Linked supplier details for the Inventory Detail Page."""
+
+    id: uuid.UUID
+    handle: str
+    name: str
+    supplier_type: str
+    status: str
+    whatsapp_number: Optional[str] = None
+    contact_name: Optional[str] = None
+    city: Optional[str] = None
+    vendor_users: list[InventoryVendorUserSummary] = Field(default_factory=list)
+
+
+class InventoryHistoricalMappingItem(BaseModel):
+    """Previous supplier linkage for this variant."""
+
+    supplier_variant_id: uuid.UUID
+    supplier_id: uuid.UUID
+    supplier_handle: str
+    supplier_name: str
+    supplier_status: str
+    supplier_cost_minor: Optional[int] = None
+    physical_on_hand: int
+    held_reservations: int
+
+
+class AdminInventoryDetailResponse(BaseModel):
+    """Full enriched inventory detail response for /inventory/:supplier_variant_id."""
+
+    supplier_variant_id: uuid.UUID
+    active: bool
+    variant_id: int
+    sku: str
+    size: Optional[str] = None
+    color: Optional[str] = None
+    variant_is_active: bool
+    owner_availability: str
+    public_availability: str
+    readiness_reasons: list[str] = Field(default_factory=list)
+    retail_price_minor: Optional[int] = None
+    supplier_cost_minor: Optional[int] = None
+    unit_margin_minor: Optional[int] = None
+    margin_percent: Optional[float] = None
+    stock_value_cost_minor: Optional[int] = None
+    product_id: str
+    product_slug: Optional[str] = None
+    product_title: str
+    product_status: str
+    stock_management_source: str
+    collection_id: Optional[str] = None
+    collection_name: Optional[str] = None
+    collection_is_active: Optional[bool] = None
+    image_url: Optional[str] = None
+    gallery_urls: list[str] = Field(default_factory=list)
+    physical_on_hand: int
+    held_reservations: int
+    available_to_sell: int
+    version: int
+    last_counted_at: Optional[datetime] = None
+    ownership_review_required: bool = False
+    supplier: InventorySupplierCard
+    active_holds: list[InventoryHoldCustomerOrderItem] = Field(default_factory=list)
+    recent_orders: list[InventoryHoldCustomerOrderItem] = Field(default_factory=list)
+    owned_lots: list[InventoryOwnedLotItem] = Field(default_factory=list)
+    owned_units_total: int = 0
+    open_shortages: list[InventoryShortageItem] = Field(default_factory=list)
+    recent_shortages: list[InventoryShortageItem] = Field(default_factory=list)
+    sibling_variants: list[InventorySiblingVariantItem] = Field(default_factory=list)
+    historical_mappings: list[InventoryHistoricalMappingItem] = Field(default_factory=list)
+    stock_events: list[InventoryStockEventItem] = Field(default_factory=list)
+    events_total: int = 0
+    events_page: int = 1
+    events_page_size: int = 25
 
 
 
