@@ -26,6 +26,7 @@ _METRICS = {
     "status_429": 0,
     "status_5xx": 0,
     "in_flight_requests": 0,
+    "in_flight_customer_requests": 0,
     "peak_in_flight_requests": 0,
 }
 
@@ -67,12 +68,19 @@ def record_cache_fallback() -> None:
         _METRICS["cache_fallbacks"] += 1
 
 
-def begin_http_request() -> float:
+def begin_http_request(*, background_poll: bool = False) -> float:
     with _METRICS_LOCK:
         _METRICS["in_flight_requests"] += 1
+        if not background_poll:
+            _METRICS["in_flight_customer_requests"] += 1
         if _METRICS["in_flight_requests"] > _METRICS["peak_in_flight_requests"]:
             _METRICS["peak_in_flight_requests"] = _METRICS["in_flight_requests"]
     return time.monotonic()
+
+
+def get_active_customer_requests() -> int:
+    with _METRICS_LOCK:
+        return int(_METRICS["in_flight_customer_requests"])
 
 
 def end_http_request(
@@ -82,11 +90,14 @@ def end_http_request(
     route: str,
     status_code: int,
     error_class: str | None = None,
+    background_poll: bool = False,
 ) -> None:
     elapsed_ms = max(0.0, (time.monotonic() - started_at) * 1000.0)
     now_mono = time.monotonic()
     with _METRICS_LOCK:
         _METRICS["in_flight_requests"] = max(0, _METRICS["in_flight_requests"] - 1)
+        if not background_poll:
+            _METRICS["in_flight_customer_requests"] = max(0, _METRICS["in_flight_customer_requests"] - 1)
         _METRICS["requests_total"] += 1
         if 200 <= status_code < 300:
             _METRICS["status_2xx"] += 1

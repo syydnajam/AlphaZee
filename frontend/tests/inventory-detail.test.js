@@ -213,6 +213,8 @@ test('InventoryDetailPage renders photo, customer holds, supplier, sibling varia
 
     assert.ok(host.innerHTML.includes('Coat'));
     assert.ok(host.innerHTML.includes('COT-BLU-L'));
+    assert.ok(!host.innerHTML.includes('&lt;span'), 'KPI card must not escape <span class="az-num"> as literal text');
+    assert.ok(host.innerHTML.includes('<span class="az-num">10</span>'));
     assert.ok(host.innerHTML.includes('Ayesha Khan'));
     assert.ok(host.innerHTML.includes('AZ-2026-0101'));
     assert.ok(host.innerHTML.includes('@smd'));

@@ -333,14 +333,14 @@ export function mountServerMonitoringPage(
         <span style="width:${Math.max(1, imgPct).toFixed(1)}%; background:#38BDF8;" title="Images"></span>
         <span style="width:${Math.max(1, vidPct).toFixed(1)}%; background:#A855F7;" title="Videos"></span>
         <span style="width:${Math.max(1, webpPct).toFixed(1)}%; background:#22C55E;" title="Lightweight WebP"></span>
-        <span style="width:${Math.max(1, trashPct).toFixed(1)}%; background:#F59E0B;" title="60-Day Trash"></span>
+        <span style="width:${Math.max(1, trashPct).toFixed(1)}%; background:#F59E0B;" title="30-Day Trash"></span>
         <span style="width:${Math.max(2, freePct).toFixed(1)}%; background:rgba(255,255,255,0.08);" title="Free Space"></span>
       </div>
       <div class="srv-chart-legend" style="margin-bottom: 12px;">
         <span><i class="srv-dot" style="background:#38BDF8;"></i>Images (${fmtBytes(hw.media_image_bytes)})</span>
         <span><i class="srv-dot" style="background:#A855F7;"></i>Videos (${fmtBytes(hw.media_video_bytes)})</span>
         <span><i class="srv-dot" style="background:#22C55E;"></i>WebP Copies (${fmtBytes(mp.variants_bytes)})</span>
-        <span><i class="srv-dot" style="background:#F59E0B;"></i>60d Trash (${fmtBytes(mp.trash_bytes)})</span>
+        <span><i class="srv-dot" style="background:#F59E0B;"></i>30d Trash (${fmtBytes(mp.trash_bytes)})</span>
       </div>
       <div class="srv-stat-grid">
         <div><span>Heavy Raw Uploaded</span><strong>${fmtBytes(mp.raw_uploaded_bytes)}</strong></div>
@@ -352,9 +352,10 @@ export function mountServerMonitoringPage(
 
     const trashBody = `
       <div class="srv-trash-head">
-        <span><strong>${trash.total}</strong> files in 60-day Trash (${fmtBytes(trash.total_bytes)})</span>
+        <span><strong>${trash.total}</strong> files in 30-day Trash (${fmtBytes(trash.total_bytes)})</span>
         <div class="az-page-actions">
-          <button type="button" class="btn btn-secondary" id="srv-purge-expired-btn">Sweep Expired (&gt;60d)</button>
+          <button type="button" class="btn btn-secondary" id="srv-purge-expired-btn">Sweep Expired (&gt;30d)</button>
+          <button type="button" class="btn btn-secondary" id="srv-purge-backups-btn" ${trash.total === 0 ? 'disabled' : ''}>Purge Original Backups</button>
           <button type="button" class="btn btn-secondary medd-btn-danger" id="srv-empty-trash-btn" ${trash.total === 0 ? 'disabled' : ''}>Empty All Trash</button>
         </div>
       </div>
@@ -363,7 +364,7 @@ export function mountServerMonitoringPage(
           ${trash.items.map(it => `
             <div class="ovw-entity-row is-static">
               <div>
-                <div class="ovw-row-title">${escapeHtml(it.original_name)}</div>
+                <div class="ovw-row-title">${escapeHtml(it.original_name)} <span class="az-badge is-${it.trash_reason === 'original_backup' ? 'info' : 'neutral'}">${it.trash_reason === 'original_backup' ? 'Original Backup' : 'Deleted'}</span></div>
                 <div class="invd-sub-meta">${fmtBytes(it.byte_size)} · ${it.width}×${it.height} · <strong>${it.days_remaining} days left</strong></div>
               </div>
               <div class="az-page-actions">
@@ -373,7 +374,7 @@ export function mountServerMonitoringPage(
             </div>
           `).join('')}
         </div>
-      ` : '<p class="az-empty-inline">60-day Media Trash is empty.</p>'}
+      ` : '<p class="az-empty-inline">30-day Media Trash is empty.</p>'}
     `;
 
     const probeBanner = probeResult ? `
@@ -453,7 +454,7 @@ export function mountServerMonitoringPage(
         busy = true;
         try {
           await restoreServerTrashedMedia(btn.getAttribute('data-restore-trash'));
-          showAlert('Media file restored from 60-day Trash.');
+          showAlert('Media file restored from 30-day Trash.');
           await load();
         } catch (err) {
           showAlert(err.message || 'Restore failed.');
@@ -491,9 +492,23 @@ export function mountServerMonitoringPage(
         busy = false;
       }
     });
+    container.querySelector('#srv-purge-backups-btn')?.addEventListener('click', async () => {
+      if (busy) return;
+      if (typeof window !== 'undefined' && window.confirm && !window.confirm('Permanently delete all 30-day Original Backups from Trash? Active optimized media will be kept.')) return;
+      busy = true;
+      try {
+        const res = await purgeServerTrashBulk(false, true);
+        showAlert(`Purged ${res.purged_count || 0} original backups (${fmtBytes(res.freed_bytes || 0)} freed).`);
+        await load();
+      } catch (err) {
+        showAlert(err.message || 'Purge backups failed.');
+      } finally {
+        busy = false;
+      }
+    });
     container.querySelector('#srv-empty-trash-btn')?.addEventListener('click', async () => {
       if (busy) return;
-      if (typeof window !== 'undefined' && window.confirm && !window.confirm(`Permanently delete all ${trash.total} files in 60-day Trash?`)) return;
+      if (typeof window !== 'undefined' && window.confirm && !window.confirm(`Permanently delete all ${trash.total} files in 30-day Trash?`)) return;
       busy = true;
       try {
         const res = await purgeServerTrashBulk(true);

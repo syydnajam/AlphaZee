@@ -90,7 +90,7 @@ def low_priority_cmd(command: list[str]) -> list[str]:
 def paths():
     root = settings.catalog_media_root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    for name in ('staging', 'objects'):
+    for name in ('staging', 'objects', 'queue', 'trash'):
         directory = root / name
         if directory.is_symlink():
             raise RuntimeError('Media directories must not be symlinks')
@@ -98,6 +98,30 @@ def paths():
         if directory.resolve().parent != root:
             raise RuntimeError('Unsafe media directory')
     return root / 'staging', root / 'objects'
+
+
+def queue_dir():
+    root = settings.catalog_media_root.expanduser().resolve()
+    qdir = root / 'queue'
+    if qdir.is_symlink():
+        raise RuntimeError('Media directories must not be symlinks')
+    qdir.mkdir(parents=True, exist_ok=True)
+    if qdir.resolve().parent != root:
+        raise RuntimeError('Unsafe media directory')
+    return qdir
+
+
+def queue_path(job_id: str, extension: str):
+    if not re.fullmatch(r'[a-f0-9]{32}', job_id):
+        raise CatalogError('invalid_storage_key', 'Invalid queue job ID', 400)
+    ext = extension.lower()
+    if ext not in TYPES:
+        raise CatalogError('unsupported_media', 'Unsupported media extension', 400)
+    qdir = queue_dir()
+    path = qdir / f'{job_id}{ext}'
+    if path.is_symlink() or path.resolve().parent != qdir:
+        raise CatalogError('invalid_storage_key', 'Unsafe queue path', 400)
+    return path
 
 
 def object_path(key):
@@ -122,7 +146,7 @@ def trash_dir():
 
 
 def trash_path(key):
-    if not re.fullmatch(r'[a-f0-9]{32}\.(jpg|png|webp|mp4|webm)', key):
+    if not re.fullmatch(r'[a-f0-9]{32}\.(jpg|jpeg|png|webp|heic|heif|dng|mp4|mov|webm)', key):
         raise CatalogError('invalid_storage_key', 'Invalid media key', 404)
     tdir = trash_dir()
     path = tdir / key
@@ -134,9 +158,9 @@ def trash_path(key):
 VARIANT_SPECS = {
     'thumb': {'max_dim': 300, 'quality': 80, 'method': 4},
     'card': {'max_dim': 800, 'quality': 82, 'method': 4},
-    'stage': {'max_dim': 1600, 'quality': 84, 'method': 4},
-    'full': {'max_dim': 1600, 'quality': 84, 'method': 4},
-    'zoom': {'max_dim': 2560, 'quality': 86, 'method': 4},
+    'stage': {'max_dim': 1600, 'quality': 85, 'method': 4},
+    'full': {'max_dim': 1600, 'quality': 85, 'method': 4},
+    'zoom': {'max_dim': 2560, 'quality': 88, 'method': 4},
 }
 
 
@@ -313,9 +337,9 @@ def _probe(command, timeout):
         raise CatalogError('invalid_video', 'The video could not be decoded. Try exporting a fresh copy from Photos.') from None
 
 
-def validate(path: Path, kind, extension, *, optimize=False):
+def validate(path: Path, kind, extension, *, optimize=True, gentle=False):
     if not (socket_path := decoder_socket('catalog')):
-        return validate_native(path, kind, extension, optimize=optimize)
+        return validate_native(path, kind, extension, optimize=optimize, gentle=gentle)
     limit = IMAGE_LIMIT if kind == 'image' else VIDEO_LIMIT
     tmp = path.with_name(f'{uuid.uuid4().hex}.clean')
     try:
@@ -342,9 +366,10 @@ def validate(path: Path, kind, extension, *, optimize=False):
         tmp.unlink(missing_ok=True)
 
 
-def validate_native(path: Path, kind, extension, *, optimize=False):
+def validate_native(path: Path, kind, extension, *, optimize=True, gentle=False):
     Image, ImageCms, ImageOps, UnidentifiedImageError = load_pillow()
     content_type, expected = TYPES[extension]
+    orig_file_bytes = path.stat().st_size
     try:
         if kind == 'image':
             with warnings.catch_warnings():
@@ -375,7 +400,7 @@ def validate_native(path: Path, kind, extension, *, optimize=False):
                         else:
                             clean = clean.convert(mode)
                         save_format, out_extension, out_content_type = 'WEBP', '.webp', 'image/webp'
-                        save_kwargs = {'quality': 83, 'method': 4}
+                        save_kwargs = {'quality': 88, 'method': 6}
                     elif detected_format == 'PNG':
                         if clean.mode not in ('RGB', 'RGBA'):
                             clean = clean.convert('RGBA' if 'transparency' in clean.info else 'RGB')
@@ -401,6 +426,12 @@ def validate_native(path: Path, kind, extension, *, optimize=False):
                     normalized = path.with_suffix('.clean')
                     try:
                         clean.save(normalized, format=save_format, **save_kwargs)
+                        if optimize and normalized.stat().st_size >= orig_file_bytes:
+                            if detected_format == 'JPEG' and max(width, height) <= 2560:
+                                clean.convert('RGB').save(normalized, format='JPEG', quality=88, optimize=True)
+                                out_extension, out_content_type = '.jpg', 'image/jpeg'
+                            elif detected_format == 'WEBP':
+                                clean.save(normalized, format='WEBP', quality=82, method=6)
                         if optimize:
                             with Image.open(normalized) as rendition:
                                 rendition.load()
@@ -453,12 +484,13 @@ def validate_native(path: Path, kind, extension, *, optimize=False):
             is_hdr = color_trc in ('arib-std-b67', 'smpte2084')
             is_oversized = (width > 1920 or height > 1920)
             needs_transcode = optimize or (extension == '.mov') or (codec in ('hevc', 'prores', 'dvhe', 'dvh1')) or is_hdr or is_oversized
+            ffmpeg_threads = '1' if gentle else '2'
 
             if needs_transcode:
                 normalized = path.with_suffix('.transcoded.mp4')
                 video_idx = stream.get('index', 0)
                 transcode_cmd = low_priority_cmd([
-                    'ffmpeg', '-y', '-v', 'error', '-nostdin', '-threads', '2', '-filter_threads', '2',
+                    'ffmpeg', '-y', '-v', 'error', '-nostdin', '-threads', ffmpeg_threads, '-filter_threads', ffmpeg_threads,
                     '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,mp4,matroska,webm',
                     '-i', str(path),
                     '-map', f'0:{video_idx}',
@@ -476,8 +508,8 @@ def validate_native(path: Path, kind, extension, *, optimize=False):
                 filters.append('format=yuv420p')
                 transcode_cmd.extend([
                     '-vf', ','.join(filters), '-fpsmax', '30',
-                    '-c:v', 'libx264', '-threads:v', '2', '-preset', 'veryfast', '-crf', '22',
-                    '-maxrate', '4M', '-bufsize', '8M',
+                    '-c:v', 'libx264', '-threads:v', ffmpeg_threads, '-preset', 'medium', '-crf', '20',
+                    '-maxrate', '3.5M', '-bufsize', '7M',
                     '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
                     '-c:a', 'aac', '-b:a', '128k',
                     '-movflags', '+faststart', '-map_metadata', '-1', '-map_chapters', '-1',

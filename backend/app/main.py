@@ -117,7 +117,10 @@ async def private_owner_responses(request: Request, call_next):
     request.state.request_id = req_id
     token = request_id_var.set(req_id)
     rt_token = route_var.set(request.url.path)
-    started = begin_http_request()
+    is_bg_poll = request.method == 'GET' and request.url.path.startswith(
+        ('/api/v1/admin/media/queue', '/api/v1/admin/server/')
+    )
+    started = begin_http_request(background_poll=is_bg_poll)
     status_code = 500
     err_cls: str | None = None
     try:
@@ -135,6 +138,7 @@ async def private_owner_responses(request: Request, call_next):
             route=route_tpl,
             status_code=status_code,
             error_class=err_cls,
+            background_poll=is_bg_poll,
         )
         route_var.reset(rt_token)
         request_id_var.reset(token)

@@ -569,7 +569,7 @@ def build_server_monitoring_dashboard(db: Session, *, node_id: str | None = None
     # Automated Engineering Verdict
     alerts: list[dict[str, str]] = []
     if base["disk_used_pct"] >= 85.0:
-        alerts.append({"level": "danger", "message": f"Disk usage is {base['disk_used_pct']}% — empty 60-day Trash or expand volume."})
+        alerts.append({"level": "danger", "message": f"Disk usage is {base['disk_used_pct']}% — empty 30-day Trash or expand volume."})
     elif base["disk_used_pct"] >= 70.0:
         alerts.append({"level": "warn", "message": f"Disk usage is {base['disk_used_pct']}% ({trash_count} files in Trash)."})
     if base["ram_used_pct"] >= 85.0:

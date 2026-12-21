@@ -23,7 +23,7 @@ class UploadIntakeMiddleware:
         if scope['type'] != 'http' or scope['method'] != 'POST':
             return await self.app(scope, receive, send)
         path = scope['path']
-        if path.rstrip('/') == '/api/v1/admin/media':
+        if path.rstrip('/') in ('/api/v1/admin/media', '/api/v1/admin/media/queue'):
             slots, limit, duration = self.catalog, media_storage.BODY_LIMIT, 900
         elif RECEIPT_PATH.fullmatch(path):
             slots, limit, duration = self.receipts, RECEIPT_BODY_LIMIT, 120

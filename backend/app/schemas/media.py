@@ -201,6 +201,11 @@ class AdminMediaDetailResponse(BaseModel):
     kind: str
     content_type: str
     byte_size: int
+    original_upload_bytes: Optional[int] = None
+    compression_saved_bytes: int = 0
+    compression_saved_pct: float = 0.0
+    original_backup_id: Optional[str] = None
+    original_backup_purge_after_at: Optional[datetime] = None
     checksum: str
     width: int
     height: int

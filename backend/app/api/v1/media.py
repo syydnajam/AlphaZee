@@ -28,6 +28,7 @@ from app.schemas.media import (
 )
 from app.services import media as service
 from app.services import media_storage as storage
+from app.services import media_worker
 from app.services import cache
 from app.services.server_telemetry import get_server_telemetry
 from app.services.http_cache import etag_matches
@@ -138,6 +139,76 @@ def complete_upload(upload_id: UploadId, principal: OwnerPrincipal = Depends(req
         row.state = 'queued'
         db.commit()
     return upload_status(row, db)
+
+
+@router.post('/queue', status_code=202, max_body_size=storage.BODY_LIMIT)
+async def enqueue_media_upload(
+    request: Request,
+    principal: OwnerPrincipal = Depends(require_owner_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        async with request.form(max_files=1, max_fields=0) as form:
+            file = form.get('file')
+            if len(form) != 1 or not isinstance(file, UploadFile):
+                raise HTTPException(422, 'Choose exactly one file using the file form field')
+            row = await run_in_threadpool(
+                media_worker.enqueue_local_upload,
+                db,
+                file,
+                principal.owner.user_id,
+            )
+            return {
+                'id': row.id,
+                'state': row.state,
+                'kind': row.kind,
+                'original_name': row.original_name,
+                'byte_size': row.byte_size,
+            }
+    except CatalogError as error:
+        raise HTTPException(error.status, error.detail) from None
+
+
+@router.get('/queue')
+def list_media_queue(principal: OwnerPrincipal = Depends(require_owner_session), db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(CatalogUpload)
+        .where(CatalogUpload.owner_id == principal.owner.user_id)
+        .order_by(CatalogUpload.created_at.desc())
+        .limit(20)
+    ).all()
+    busy, busy_reason = media_worker.server_is_busy()
+    return {
+        'server_busy': busy,
+        'busy_reason': busy_reason,
+        'jobs': [
+            {
+                'id': r.id,
+                'original_name': r.original_name,
+                'kind': r.kind,
+                'byte_size': r.byte_size,
+                'state': r.state,
+                'failure_reason': r.failure_reason,
+                'created_at': r.created_at.isoformat() if r.created_at else None,
+                'finished_at': r.finished_at.isoformat() if r.finished_at else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.get('/queue/{upload_id}')
+def get_media_queue_status(
+    upload_id: UploadId,
+    principal: OwnerPrincipal = Depends(require_owner_session),
+    db: Session = Depends(get_db),
+):
+    row = find_upload(db, upload_id, principal.owner.user_id)
+    res = upload_status(row, db)
+    busy, busy_reason = media_worker.server_is_busy()
+    res['server_busy'] = busy
+    res['busy_reason'] = busy_reason
+    return res
 
 
 @router.post('', status_code=201, max_body_size=storage.BODY_LIMIT)
@@ -475,6 +546,18 @@ def media_detail(asset_id: str, db: Session = Depends(get_db)):
         if asset.kind == 'video' and asset.duration_ms and asset.duration_ms > 0
         else None
     )
+    orig_bytes = int(asset.original_upload_bytes or asset.byte_size or 0)
+    saved_bytes = max(0, orig_bytes - int(asset.byte_size or 0))
+    saved_pct = round((saved_bytes / orig_bytes) * 100.0, 1) if orig_bytes > 0 and saved_bytes > 0 else 0.0
+    backup_row = db.scalar(
+        select(MediaAsset)
+        .where(
+            MediaAsset.replaced_by_asset_id == asset.id,
+            MediaAsset.state == 'trashed',
+            MediaAsset.trash_reason == 'original_backup',
+        )
+        .limit(1)
+    )
 
     return AdminMediaDetailResponse(
         id=asset.id,
@@ -482,6 +565,11 @@ def media_detail(asset_id: str, db: Session = Depends(get_db)):
         kind=asset.kind,
         content_type=asset.content_type,
         byte_size=asset.byte_size,
+        original_upload_bytes=asset.original_upload_bytes,
+        compression_saved_bytes=saved_bytes,
+        compression_saved_pct=saved_pct,
+        original_backup_id=backup_row.id if backup_row else None,
+        original_backup_purge_after_at=backup_row.purge_after_at if backup_row else None,
         checksum=asset.checksum,
         width=asset.width,
         height=asset.height,
@@ -544,6 +632,28 @@ def rebuild_variants(asset_id: str, db: Session = Depends(get_db)):
         raise HTTPException(err.status, err.detail) from None
     service.evict_media_metadata_cache(asset.id, db=db)
     return media_detail(asset_id, db=db)
+
+
+@router.get('/{asset_id}/original-download')
+def download_original_backup(asset_id: str, db: Session = Depends(get_db)):
+    backup = db.scalar(
+        select(MediaAsset)
+        .where(
+            MediaAsset.replaced_by_asset_id == asset_id,
+            MediaAsset.state == 'trashed',
+            MediaAsset.trash_reason == 'original_backup',
+        )
+        .limit(1)
+    )
+    if backup is None:
+        raise HTTPException(404, 'Original backup is no longer in 30-day Trash')
+    try:
+        tpath = storage.trash_path(backup.storage_key)
+    except CatalogError:
+        raise HTTPException(404, 'Original backup not found') from None
+    if not tpath.is_file():
+        raise HTTPException(404, 'Original backup file missing from disk')
+    return FileResponse(tpath, media_type=backup.content_type, filename=backup.original_name)
 
 
 @router.get('/{asset_id}')

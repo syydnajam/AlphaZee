@@ -17,6 +17,8 @@ class ServerTrashItem(BaseModel):
     height: int
     trashed_at: Optional[datetime] = None
     purge_after_at: Optional[datetime] = None
+    trash_reason: Optional[str] = None
+    replaced_by_asset_id: Optional[str] = None
     days_remaining: int = 0
 
 
@@ -30,6 +32,7 @@ class ServerTrashListResponse(BaseModel):
 
 class ServerTrashPurgeRequest(BaseModel):
     force_all: bool = False
+    backups_only: bool = False
 
 
 class ServerProbeCheck(BaseModel):

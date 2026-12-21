@@ -205,8 +205,26 @@ def prepare_variants(source, key, staging, temporary, *, required):
     return outputs
 
 
-def ingest(db, upload, owner=None, *, authorize_publication=None, job=None):
+def ingest(
+    db,
+    upload,
+    owner=None,
+    *,
+    authorize_publication=None,
+    job=None,
+    optimize_media=None,
+    backup_original=None,
+    yield_fn=None,
+):
+    if optimize_media is None:
+        optimize_media = job is not None
+    if backup_original is None:
+        backup_original = job is not None
     kind, extension, limit = storage.upload_type(upload.filename, upload.content_type)
+    orig_ext = extension
+    orig_content_type = storage.TYPES[orig_ext][0]
+    if isinstance(orig_content_type, tuple):
+        orig_content_type = orig_content_type[0]
     identifier = job.id if job is not None else uuid.uuid4().hex
     if job is not None:
         limit = job.byte_size
@@ -217,15 +235,27 @@ def ingest(db, upload, owner=None, *, authorize_publication=None, job=None):
     commit_started = False
     try:
         count = 0
+        raw_digest = hashlib.sha256()
         with path.open('xb') as target:
             while chunk := upload.file.read(1024 * 1024):
                 count += len(chunk)
                 if count > limit:
                     raise CatalogError('media_too_large', f'{kind.title()} exceeds its byte limit', 413)
+                raw_digest.update(chunk)
                 target.write(chunk)
         if not count:
             raise CatalogError('empty_media', 'Choose a nonempty media file')
-        metadata, extension = storage.validate(path, kind, extension, optimize=job is not None)
+        raw_checksum = raw_digest.hexdigest()
+        backup_staging_path = None
+        if backup_original:
+            backup_staging_path = staging / (uuid.uuid4().hex + '.origbackup')
+            temporary.append(backup_staging_path)
+            shutil.copy2(path, backup_staging_path)
+        if yield_fn:
+            yield_fn()
+        metadata, extension = storage.validate(path, kind, extension, optimize=optimize_media)
+        if yield_fn:
+            yield_fn()
         key = identifier + extension
         outputs = [(path, storage.object_path(key))]
         poster = None
@@ -248,6 +278,13 @@ def ingest(db, upload, owner=None, *, authorize_publication=None, job=None):
                     raise
             if job is not None and poster is None:
                 raise CatalogError('missing_poster', 'A video poster could not be created')
+
+        backup_info = None
+        if backup_staging_path is not None and metadata['byte_size'] < count:
+            backup_id = uuid.uuid4().hex
+            backup_key = backup_id + orig_ext
+            outputs.append((backup_staging_path, storage.trash_path(backup_key)))
+            backup_info = (backup_id, backup_key)
 
         for source, _ in outputs:
             with source.open('r+b') as durable:
@@ -287,6 +324,29 @@ def ingest(db, upload, owner=None, *, authorize_publication=None, job=None):
                            original_upload_bytes=job.byte_size if job is not None else count, **metadata)
         db.add(asset)
         db.flush()
+        if backup_info is not None:
+            backup_id, backup_key = backup_info
+            now = datetime.now(timezone.utc)
+            db.add(MediaAsset(
+                id=backup_id,
+                storage_key=backup_key,
+                original_name=f'{upload.filename} (Original)'[:200],
+                kind=kind,
+                content_type=orig_content_type,
+                byte_size=count,
+                original_upload_bytes=count,
+                checksum=raw_checksum,
+                width=metadata['width'],
+                height=metadata['height'],
+                duration_ms=metadata['duration_ms'],
+                state='trashed',
+                trashed_at=now,
+                purge_after_at=now + timedelta(days=TRASH_RETENTION_DAYS),
+                trash_reason='original_backup',
+                replaced_by_asset_id=asset.id,
+                creator_id=creator_id,
+            ))
+            db.flush()
         if current_job is not None:
             current_job.state = 'ready'
             current_job.finished_at = datetime.now(timezone.utc)
@@ -793,7 +853,7 @@ def rename_asset(db, identifier, command):
     return asset
 
 
-TRASH_RETENTION_DAYS = 60
+TRASH_RETENTION_DAYS = 30
 
 
 def delete_asset(db, identifier, command):
@@ -807,13 +867,14 @@ def delete_asset(db, identifier, command):
     asset.state = 'trashed'
     asset.trashed_at = now
     asset.purge_after_at = now + timedelta(days=TRASH_RETENTION_DAYS)
+    asset.trash_reason = 'manual_delete'
     asset.poster_id = None
     asset.edit_version += 1
     src_path = storage.object_path(asset.storage_key)
     dst_path = storage.trash_path(asset.storage_key)
     db.commit()
     evict_media_metadata_cache(identifier, db=db)
-    # Move master to 60-day trash and delete WebP derivatives immediately to free space.
+    # Move master to 30-day trash and delete WebP derivatives immediately to free space.
     try:
         if src_path.is_file():
             os.replace(src_path, dst_path)
@@ -827,7 +888,7 @@ def restore_trashed_asset(db, identifier: str):
     reference_lock(db)
     asset = db.get(MediaAsset, identifier)
     if asset is None or asset.state != 'trashed':
-        raise CatalogError('not_in_trash', 'Media asset is not in 60-day trash', 404)
+        raise CatalogError('not_in_trash', 'Media asset is not in 30-day trash', 404)
     src_trash = storage.trash_path(asset.storage_key)
     dst_obj = storage.object_path(asset.storage_key)
     if not src_trash.is_file() and not dst_obj.is_file():
@@ -837,6 +898,8 @@ def restore_trashed_asset(db, identifier: str):
     asset.state = 'ready'
     asset.trashed_at = None
     asset.purge_after_at = None
+    asset.trash_reason = None
+    asset.replaced_by_asset_id = None
     asset.edit_version += 1
     db.commit()
     evict_media_metadata_cache(identifier, db=db)
@@ -872,23 +935,32 @@ def purge_trashed_asset(db, identifier: str):
     return {'id': identifier, 'state': 'deleted', 'freed_bytes': freed}
 
 
-def purge_expired_trash(db, *, force_all: bool = False):
+def purge_expired_trash(db, *, force_all: bool = False, backups_only: bool = False):
     reference_lock(db)
     now = datetime.now(timezone.utc)
     stmt = select(MediaAsset).where(MediaAsset.state == 'trashed')
-    if not force_all:
+    if backups_only:
+        stmt = stmt.where(MediaAsset.trash_reason == 'original_backup')
+    elif not force_all:
         stmt = stmt.where(MediaAsset.purge_after_at.is_not(None), MediaAsset.purge_after_at <= now)
     rows = db.scalars(stmt).all()
     purged_count = 0
     freed_bytes = 0
     for asset in rows:
-        for p in (storage.trash_path(asset.storage_key), storage.object_path(asset.storage_key)):
+        for p in (storage.trash_path(asset.storage_key),):
             try:
                 if p.is_file():
                     freed_bytes += p.stat().st_size
                     p.unlink(missing_ok=True)
             except OSError:
                 pass
+        try:
+            obj_p = storage.object_path(asset.storage_key)
+            if obj_p.is_file():
+                freed_bytes += obj_p.stat().st_size
+                obj_p.unlink(missing_ok=True)
+        except (CatalogError, OSError):
+            pass
         storage.delete_variants(asset.storage_key)
         asset.state = 'deleted'
         asset.purge_after_at = None
@@ -897,6 +969,43 @@ def purge_expired_trash(db, *, force_all: bool = False):
         evict_media_metadata_cache(asset.id, db=db)
     db.commit()
     return {'purged_count': purged_count, 'freed_bytes': freed_bytes}
+
+
+def evict_trash_for_low_disk(db, *, min_free_bytes: int = 1_500_000_000, max_used_pct: float = 88.0):
+    """When server disk runs low, evict oldest 30-day original backups first."""
+    root = settings.catalog_media_root.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    usage = shutil.disk_usage(root)
+    used_pct = (usage.used / usage.total * 100.0) if usage.total else 0.0
+    if usage.free >= min_free_bytes and used_pct < max_used_pct:
+        return {'purged_count': 0, 'freed_bytes': 0, 'triggered': False}
+    reference_lock(db)
+    rows = db.scalars(
+        select(MediaAsset)
+        .where(MediaAsset.state == 'trashed')
+        .order_by((MediaAsset.trash_reason != 'original_backup').asc(), MediaAsset.trashed_at.asc(), MediaAsset.id.asc())
+    ).all()
+    purged_count = 0
+    freed_bytes = 0
+    for asset in rows:
+        try:
+            tp = storage.trash_path(asset.storage_key)
+            if tp.is_file():
+                freed_bytes += tp.stat().st_size
+                tp.unlink(missing_ok=True)
+        except (CatalogError, OSError):
+            pass
+        asset.state = 'deleted'
+        asset.purge_after_at = None
+        asset.edit_version += 1
+        purged_count += 1
+        evict_media_metadata_cache(asset.id, db=db)
+        usage = shutil.disk_usage(root)
+        used_pct = (usage.used / usage.total * 100.0) if usage.total else 0.0
+        if usage.free >= min_free_bytes and used_pct < max_used_pct:
+            break
+    db.commit()
+    return {'purged_count': purged_count, 'freed_bytes': freed_bytes, 'triggered': True}
 
 
 def cleanup(db, minimum_age_hours=24, dry_run=True):

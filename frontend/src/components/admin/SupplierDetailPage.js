@@ -493,7 +493,7 @@ export function renderSupplierDetailPage(container, handle, context = {}) {
             <div class="sup-detail-product-card" data-product-id="${escapeHtml(p.id)}">
               <div class="sup-detail-product-main">
                 <div class="sup-detail-product-left">
-                  <img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(p.title)}" class="sup-detail-product-thumb" />
+                  <img src="${escapeHtml(thumbUrl.includes('/api/v1/media/') && !thumbUrl.includes('variant=') ? `${thumbUrl}?variant=thumb` : thumbUrl)}" alt="${escapeHtml(p.title)}" class="sup-detail-product-thumb" loading="lazy" decoding="async" />
                   <div>
                     <div class="sup-detail-product-title-row">
                       <strong>${escapeHtml(p.title)}</strong>

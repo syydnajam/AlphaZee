@@ -39,9 +39,11 @@ class MediaAsset(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('image', 'video')", name='ck_media_kind'),
         CheckConstraint("state IN ('ready', 'trashed', 'deleted')", name='ck_media_state'),
+        CheckConstraint("trash_reason IS NULL OR trash_reason IN ('manual_delete', 'original_backup')", name='ck_media_trash_reason'),
         CheckConstraint('byte_size > 0 AND width > 0 AND height > 0', name='ck_media_dimensions'),
         CheckConstraint('duration_ms IS NULL OR duration_ms BETWEEN 1 AND 120000', name='ck_media_duration'),
         Index('ix_media_assets_purge_after', 'purge_after_at'),
+        Index('ix_media_assets_replaced_by', 'replaced_by_asset_id'),
     )
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     storage_key: Mapped[str] = mapped_column(String(50), unique=True)
@@ -57,9 +59,11 @@ class MediaAsset(Base):
     state: Mapped[str] = mapped_column(String(10), default='ready')
     trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     purge_after_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trash_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    replaced_by_asset_id: Mapped[str | None] = mapped_column(ForeignKey('media_assets.id', ondelete='SET NULL'), nullable=True)
     edit_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text('1'))
     poster_id: Mapped[str | None] = mapped_column(ForeignKey('media_assets.id', ondelete='RESTRICT'))
-    poster: Mapped['MediaAsset | None'] = relationship(remote_side='MediaAsset.id')
+    poster: Mapped['MediaAsset | None'] = relationship(remote_side='MediaAsset.id', foreign_keys=[poster_id])
     focal_x: Mapped[int] = mapped_column(Integer, default=50, server_default=text('50'))
     focal_y: Mapped[int] = mapped_column(Integer, default=50, server_default=text('50'))
     zoom_scale: Mapped[float] = mapped_column(Float, default=1.0, server_default=text('1.0'))

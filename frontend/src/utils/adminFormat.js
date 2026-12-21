@@ -187,6 +187,17 @@ export function fmtMoney(minor, { signed = false, tone = '' } = {}) {
   return `<span class="az-money${toneClass}">${sign ? `<span class="az-money-sign">${sign}</span>` : ''}<span class="az-money-cur">PKR</span> ${escapeHtml(numStr)}</span>`;
 }
 
+export function fmtCountText(value, unit = '') {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+  const n = Number(value);
+  const formatted = n.toLocaleString('en-PK');
+  if (!unit) return formatted;
+  const label = unit.endsWith('(s)')
+    ? (n === 1 ? unit.slice(0, -3) : `${unit.slice(0, -3)}s`)
+    : unit;
+  return `${formatted} ${label}`;
+}
+
 export function fmtCount(value, unit = '') {
   if (value === null || value === undefined || Number.isNaN(Number(value))) {
     return '<span class="az-empty">—</span>';

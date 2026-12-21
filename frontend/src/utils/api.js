@@ -205,8 +205,11 @@ export function restoreServerTrashedMedia(assetId) {
 export function purgeServerTrashedMedia(assetId) {
   return ownerCatalogWrite(`/admin/server/trash/${encodeURIComponent(assetId)}/purge`, {});
 }
-export function purgeServerTrashBulk(forceAll = false) {
-  return ownerCatalogWrite('/admin/server/trash/purge', { force_all: Boolean(forceAll) });
+export function purgeServerTrashBulk(forceAll = false, backupsOnly = false) {
+  return ownerCatalogWrite('/admin/server/trash/purge', {
+    force_all: Boolean(forceAll),
+    backups_only: Boolean(backupsOnly),
+  });
 }
 export function runServerProbe() {
   return ownerCatalogWrite('/admin/server/probe', {});
@@ -263,7 +266,7 @@ export async function uploadCatalogMedia(file, { signal, onProgress, onProcessin
     signal?.throwIfAborted();
     if (error.status === 404) {
       save(null);
-      return uploadOwnerMedia(file, { signal, onProgress });
+      return uploadOwnerMedia(file, { signal, onProgress, onProcessing, onQueued });
     }
     if (error.status !== 410 && error.status !== 409) throw error;
     uploadId = newId();
@@ -309,15 +312,16 @@ export async function uploadCatalogMedia(file, { signal, onProgress, onProcessin
   return session.asset;
 }
 
-export function uploadOwnerMedia(file, { signal, onProgress } = {}) {
+export async function uploadOwnerMedia(file, { signal, onProgress, onProcessing, onQueued } = {}) {
   const body = new FormData();
   body.append('file', file);
+  let initial;
   if (onProgress) {
-    return new Promise((resolve, reject) => {
+    initial = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const abort = () => xhr.abort();
       const finish = () => signal?.removeEventListener('abort', abort);
-      xhr.open('POST', `${API_BASE}/admin/media`);
+      xhr.open('POST', `${API_BASE}/admin/media/queue`);
       xhr.setRequestHeader('Accept', 'application/json');
       if (ownerCsrfToken) xhr.setRequestHeader('X-CSRF-Token', ownerCsrfToken);
       xhr.upload.onprogress = event => {
@@ -342,8 +346,28 @@ export function uploadOwnerMedia(file, { signal, onProgress } = {}) {
       signal?.addEventListener('abort', abort, { once: true });
       xhr.send(body);
     });
+  } else {
+    initial = await request('/admin/media/queue', { method: 'POST', body, signal });
   }
-  return request('/admin/media', { method: 'POST', body, signal });
+
+  // Legacy synchronous 201 response (no queue state, or direct ready asset)
+  if (!initial?.state || (initial.state === 'ready' && !initial.asset)) return initial;
+  if (initial.state === 'ready' && initial.asset?.id) return initial.asset;
+
+  const jobId = initial?.id;
+  if (!jobId) throw new ApiError('Media upload could not be queued');
+  let status = initial;
+  while (status.state === 'queued' || status.state === 'processing') {
+    if (status.state === 'queued') onQueued?.(status);
+    else onProcessing?.(status);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    signal?.throwIfAborted();
+    status = await request(`/admin/media/queue/${encodeURIComponent(jobId)}`, { signal, cache: 'no-store' });
+  }
+  if (status.state !== 'ready' || !status.asset?.id) {
+    throw new ApiError(status.failure_reason || 'Media optimization failed');
+  }
+  return status.asset;
 }
 
 let pendingCollectionsRequest = null;

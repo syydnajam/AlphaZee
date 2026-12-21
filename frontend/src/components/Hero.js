@@ -215,7 +215,7 @@ export function createHero(onProductClick) {
         video.playsInline = true;
         video.setAttribute('playsinline', '');
         video.setAttribute('muted', '');
-        video.preload = index === 0 ? 'auto' : 'metadata';
+        video.preload = 'none';
         video.setAttribute('aria-hidden', 'true');
         video.dataset.videoSrc = videoUrl;
         video.dataset.slideIndex = String(index);
@@ -245,10 +245,18 @@ export function createHero(onProductClick) {
         });
 
         if (index === 0) {
-          video.src = videoUrl;
-          video.currentTime = 0;
-          if (!isUserPaused && isIntersecting && !isTabHidden) {
-            video.play().catch(handleAutoplayReject);
+          const hydrateHeroVideo = () => {
+            if (!alive || currentSlide !== 0 || video.src) return;
+            video.src = videoUrl;
+            video.currentTime = 0;
+            if (!isUserPaused && isIntersecting && !isTabHidden) {
+              video.play().catch(handleAutoplayReject);
+            }
+          };
+          if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(hydrateHeroVideo, { timeout: 100 });
+          } else {
+            setTimeout(hydrateHeroVideo, 0);
           }
         }
         mediaTrack.appendChild(video);
@@ -343,7 +351,8 @@ export function createHero(onProductClick) {
       img.className = 'hero-picture-img';
       img.src = toVariantUrl(card.image_url, 'card');
       img.alt = card.title || 'AlphaZee Featured Piece';
-      img.loading = cIndex < 6 ? 'eager' : 'lazy';
+      img.decoding = 'async';
+      img.loading = cIndex < 2 ? 'eager' : 'lazy';
 
       cardEl.appendChild(img);
 

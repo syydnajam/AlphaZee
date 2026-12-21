@@ -71,13 +71,13 @@ def test_server_monitoring_and_60d_trash_lifecycle(client, admin_client, db_sess
     # Public content returns 404 while trashed
     assert client.get(f"/api/v1/media/{asset.id}/content").status_code == 404
 
-    # 2. Trash list shows it with ~60 days remaining
+    # 2. Trash list shows it with ~30 days remaining
     tr_resp = admin_client.get("/api/v1/admin/server/trash")
     assert tr_resp.status_code == 200
     tr_data = tr_resp.json()
     assert tr_data["total"] >= 1
     item = next(i for i in tr_data["items"] if i["id"] == asset.id)
-    assert 58 <= item["days_remaining"] <= 60
+    assert 28 <= item["days_remaining"] <= 30
 
     # 3. Restore from 60-day Trash
     res_resp = admin_client.post(f"/api/v1/admin/server/trash/{asset.id}/restore")

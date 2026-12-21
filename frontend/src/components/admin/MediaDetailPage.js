@@ -170,7 +170,7 @@ export function mountMediaDetailPage(
       },
       {
         label: 'Store References',
-        value: fmtCount(d.total_references),
+        valueHtml: fmtCount(d.total_references),
         tone: d.total_references > 0 ? 'good' : 'warn',
         sub: d.total_references > 0 ? 'Protected from accidental delete' : 'Unused — safe to delete',
       },
@@ -387,6 +387,8 @@ export function mountMediaDetailPage(
     const metaBody = azKeyValueList([
       { label: 'Uploaded By', value: d.uploaded_by_name || 'Owner' },
       { label: 'Created At', value: fmtDateTimeText(d.created_at) },
+      { label: 'Optimization Saved', valueHtml: d.compression_saved_bytes > 0 ? `<strong style="color:#4ADE80;">${escapeHtml(formatBytes(d.compression_saved_bytes))} (${d.compression_saved_pct}%)</strong> <span class="invd-sub-meta">from ${escapeHtml(formatBytes(d.original_upload_bytes || d.byte_size))}</span>` : 'Already compact' },
+      ...(d.original_backup_id ? [{ label: 'Original Backup (30d Trash)', valueHtml: `<a class="invd-copy-btn" href="/api/v1/admin/media/${escapeHtml(d.id)}/original-download" download>Download Original</a>${d.original_backup_purge_after_at ? ` <span class="invd-sub-meta">Purges ${escapeHtml(fmtDateTimeText(d.original_backup_purge_after_at))}</span>` : ''}` }] : []),
       { label: 'Edit Version', value: `v${d.edit_version}` },
       { label: 'Framing & Zoom', value: `${d.focal_x}%, ${d.focal_y}% · ${d.zoom_scale}×` },
       { label: 'Storage Key', valueHtml: `<span class="az-mono">${escapeHtml(d.storage_key)}</span>` },

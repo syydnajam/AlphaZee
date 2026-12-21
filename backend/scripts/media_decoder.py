@@ -60,7 +60,9 @@ def execute(request, directory):
 
         if operation == 'validate':
             metadata, extension = media_storage.validate_native(
-                source, request['kind'], request['extension'], optimize=request['optimize'],
+                source, request['kind'], request['extension'],
+                optimize=request['optimize'],
+                gentle=bool(request.get('gentle', False)),
             )
             source.replace(output)
             response.update(metadata=metadata, extension=extension)

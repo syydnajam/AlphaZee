@@ -2417,7 +2417,12 @@ export function mountCatalogSection(section, container, context) {
           const accepted = await api.uploadCatalogMedia(item.file, {
             signal: item.controller.signal,
             onProgress: percent => { item.progress = percent; renderQueue(); },
-            onProcessing: () => { item.state = 'processing'; item.message = 'Optimizing media'; renderQueue(); },
+            onQueued: st => {
+              item.state = 'queued';
+              item.message = st?.server_busy ? 'Queued (yielding to live traffic)' : 'Queued for optimization';
+              renderQueue();
+            },
+            onProcessing: () => { item.state = 'processing'; item.message = 'Optimizing in background'; renderQueue(); },
           });
           item.state = 'accepted'; item.progress = 100; item.message = 'Saved in library'; item.asset = accepted;
           renderQueue();
@@ -2456,7 +2461,7 @@ export function mountCatalogSection(section, container, context) {
 
   function renderMediaThumbnail(asset) {
     if (asset.kind === 'video') {
-      const posterUrl = asset.poster_id ? `/api/v1/media/${esc(asset.poster_id)}/content` : null;
+      const posterUrl = asset.poster_id ? `/api/v1/media/${esc(asset.poster_id)}/content?variant=thumb` : null;
       const durationText = asset.duration_ms ? `${(asset.duration_ms / 1000).toFixed(1)}s` : 'Video';
       if (posterUrl) {
         return `
@@ -2481,7 +2486,7 @@ export function mountCatalogSection(section, container, context) {
     }
     return `
       <div class="media-thumb-box">
-        <img loading="lazy" decoding="async" src="${esc(sanitizeMediaUrl(asset.url))}" alt="${esc(asset.original_name || 'Media image')}" class="media-thumb-img" style="object-position: ${asset.focal_x ?? 50}% ${asset.focal_y ?? 50}%; transform: scale(${asset.zoom_scale ?? 1.0});" />
+        <img loading="lazy" decoding="async" src="${esc(sanitizeMediaUrl(asset.thumb_url || `${asset.url}?variant=thumb`))}" alt="${esc(asset.original_name || 'Media image')}" class="media-thumb-img" style="object-position: ${asset.focal_x ?? 50}% ${asset.focal_y ?? 50}%; transform: scale(${asset.zoom_scale ?? 1.0});" />
       </div>`;
   }
 

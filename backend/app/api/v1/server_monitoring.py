@@ -1,4 +1,4 @@
-"""Owner-authenticated Server, Traffic, DB Bottleneck, and 60-Day Media Trash APIs."""
+"""Owner-authenticated Server, Traffic, DB Bottleneck, and 30-Day Media Trash APIs."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -76,6 +76,8 @@ def list_media_trash(
                 height=a.height,
                 trashed_at=a.trashed_at,
                 purge_after_at=a.purge_after_at,
+                trash_reason=a.trash_reason,
+                replaced_by_asset_id=a.replaced_by_asset_id,
                 days_remaining=days_rem,
             )
         )
@@ -106,7 +108,7 @@ def purge_single_trash_item(asset_id: str, db: Session = Depends(get_db)):
 
 @router.post("/trash/purge")
 def purge_trash_bulk(payload: ServerTrashPurgeRequest, db: Session = Depends(get_db)):
-    res = media_service.purge_expired_trash(db, force_all=payload.force_all)
+    res = media_service.purge_expired_trash(db, force_all=payload.force_all, backups_only=payload.backups_only)
     return res
 
 

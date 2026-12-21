@@ -136,6 +136,8 @@ test('MediaDetailPage renders preview, server disk/RAM bars, usages, duplicates,
 
     assert.ok(host.innerHTML.includes('wool-coat-front.jpg'));
     assert.ok(host.innerHTML.includes('1200 × 1600'));
+    assert.ok(!host.innerHTML.includes('&lt;span'), 'KPI card must not escape <span class="az-num"> as literal text');
+    assert.ok(host.innerHTML.includes('<span class="az-num">1</span>'));
     assert.ok(host.innerHTML.includes('Live Server Storage &amp; RAM') || host.innerHTML.includes('Live Server Storage & RAM'));
     assert.ok(host.innerHTML.includes('Wool Coat'));
     assert.ok(host.innerHTML.includes('wool-coat-copy.jpg'));

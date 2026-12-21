@@ -253,18 +253,18 @@ export function mountInventoryDetailPage(
     const kpiHtml = azKpiStrip([
       {
         label: 'Physical On Hand',
-        value: fmtCount(d.physical_on_hand),
+        valueHtml: fmtCount(d.physical_on_hand),
         sub: `${d.last_counted_at ? `Counted ${fmtDateTimeText(d.last_counted_at)}` : 'Never manually counted'} · v${d.version}`,
       },
       {
         label: 'Held in Orders',
-        value: fmtCount(d.held_reservations),
+        valueHtml: fmtCount(d.held_reservations),
         tone: d.held_reservations > 0 ? 'warn' : undefined,
         sub: `${d.active_holds.length} active ${d.active_holds.length === 1 ? 'reservation' : 'reservations'}`,
       },
       {
         label: 'Available to Sell',
-        value: fmtCount(d.available_to_sell),
+        valueHtml: fmtCount(d.available_to_sell),
         tone: stockTone(d.available_to_sell),
         sub: d.open_shortages.length
           ? 'Blocked by open shortage'
@@ -338,13 +338,13 @@ export function mountInventoryDetailPage(
       <div class="invd-product-layout">
         <div class="invd-media-col">
           <button type="button" class="invd-main-photo-btn" id="invd-zoom-photo" title="Click to enlarge photo">
-            <img src="${escapeHtml(mainPhoto)}" alt="${escapeHtml(d.product_title)}" class="invd-main-photo" />
+            <img src="${escapeHtml(mainPhoto.includes('/api/v1/media/') && !mainPhoto.includes('variant=') ? `${mainPhoto}?variant=card` : mainPhoto)}" alt="${escapeHtml(d.product_title)}" class="invd-main-photo" loading="lazy" decoding="async" />
           </button>
           ${gallery.length > 1 ? `
             <div class="invd-thumbs-row">
               ${gallery.map((url, idx) => `
                 <button type="button" class="invd-thumb-btn ${idx === activeImageIdx ? 'is-active' : ''}" data-gallery-idx="${idx}">
-                  <img src="${escapeHtml(sanitizeMediaUrl(url, '/images/storefront-empty.svg'))}" alt="Thumbnail ${idx + 1}" />
+                  <img src="${escapeHtml(sanitizeMediaUrl(url.includes('/api/v1/media/') && !url.includes('variant=') ? `${url}?variant=thumb` : url, '/images/storefront-empty.svg'))}" alt="Thumbnail ${idx + 1}" loading="lazy" decoding="async" />
                 </button>
               `).join('')}
             </div>

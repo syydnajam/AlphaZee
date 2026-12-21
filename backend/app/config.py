@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     trusted_reverse_proxy_host: str = ''
     production_maintenance_enabled: bool = False
     report_export_worker_enabled: bool = False
+    media_background_worker_enabled: bool = True
     order_hold_review_hours: int = Field(default=24, ge=1, le=168)
 
     # ── Database ─────────────────────────────────────────────────────────────
