@@ -16,7 +16,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, select, or_
+from sqlalchemy import case, func, select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -25,7 +25,9 @@ from app.config import settings
 from app.services import cache
 from app.database import get_db
 from app.models.catalog import Variant, Product
+from app.models.customers import Customer
 from app.models.inventory import InventoryBalance, StockReservation, SupplierVariant
+from app.models.media import ProductMedia
 from app.models.orders import Order, OrderLine, PaymentReceipt
 from app.models.returns import OrderReturn
 from app.services.payment_evidence import payment_evidence_response
@@ -40,6 +42,9 @@ from app.queries.reservations import (
     get_inventory_summary as get_stock_summary,
 )
 from app.schemas.admin import (
+    AdminOrderCustomerSummarySchema,
+    AdminOrderDetailResponse,
+    AdminOrderLineDetailSchema,
     AdminOrderListResponse,
     AdminOverviewMetricsResponse,
     CodRemittanceRequest,
@@ -83,6 +88,7 @@ from app.schemas.returns import (
 )
 from app.services.finance import FinanceError, record_refund_execution, record_settlement
 from app.services.analytics import get_marketing_attribution_summary
+from app.services.customers import _calc_reliability_pct
 from app.services.financial_report import get_financial_summary
 from app.services.orders import (
     OrderNotCancellableError,
@@ -346,6 +352,249 @@ def list_admin_orders(
         page=page,
         page_size=page_size,
         hold_review_total=hold_review_total,
+    )
+
+
+def _resolve_line_image_url(
+    product: Product | None,
+    variant_id: int,
+    media_by_product: dict[str, list[ProductMedia]],
+) -> str | None:
+    if product is None:
+        return None
+    links = media_by_product.get(product.id, [])
+    for link in links:
+        if link.variant_id == variant_id:
+            return f"/api/v1/media/{link.asset_id}/content"
+    for link in links:
+        if link.role == "primary" and link.variant_id is None:
+            return f"/api/v1/media/{link.asset_id}/content"
+    if getattr(product, "legacy_media", True) is not False:
+        return product.image_url
+    return None
+
+
+@router.get(
+    "/orders/{order_id}",
+    response_model=AdminOrderDetailResponse,
+    summary="Get full enriched order detail for the dedicated Order Detail Page",
+)
+def get_order_detail(
+    order_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> AdminOrderDetailResponse:
+    stmt = (
+        select(Order)
+        .where(Order.id == order_id)
+        .options(
+            selectinload(Order.lines),
+            selectinload(Order.receipts),
+            selectinload(Order.shipments)
+            .selectinload(Shipment.allocations)
+            .selectinload(ShipmentAllocation.reservation),
+            selectinload(Order.returns).selectinload(OrderReturn.refund_executions),
+        )
+    )
+    order = db.scalars(stmt).unique().first()
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    base = _order_to_response(order)
+    base_lines_by_id = {line.id: line for line in base.lines}
+
+    line_ids = [line.id for line in order.lines]
+    variant_ids = list({line.variant_id for line in order.lines})
+
+    # Batch 1: Variants & Products
+    variant_by_id: dict[int, Variant] = {}
+    if variant_ids:
+        variants = db.scalars(
+            select(Variant)
+            .where(Variant.id.in_(variant_ids))
+            .options(joinedload(Variant.product))
+        ).unique().all()
+        variant_by_id = {v.id: v for v in variants}
+
+    product_ids = list({v.product_id for v in variant_by_id.values() if v.product_id})
+
+    # Batch 2: ProductMedia & MediaAsset
+    media_by_product: dict[str, list[ProductMedia]] = {}
+    if product_ids:
+        media_links = db.scalars(
+            select(ProductMedia)
+            .where(ProductMedia.product_id.in_(product_ids))
+            .options(joinedload(ProductMedia.asset))
+            .order_by(ProductMedia.display_order.asc(), ProductMedia.id.asc())
+        ).unique().all()
+        for link in media_links:
+            asset = link.asset
+            if asset is None or asset.state != "ready" or asset.kind != "image":
+                continue
+            media_by_product.setdefault(link.product_id, []).append(link)
+
+    # Batch 3: StockReservations
+    reservations_by_line: dict[uuid.UUID, list[StockReservation]] = {}
+    if line_ids:
+        reservations = db.scalars(
+            select(StockReservation)
+            .where(StockReservation.order_line_id.in_(line_ids))
+            .order_by(StockReservation.created_at.desc(), StockReservation.id.desc())
+        ).all()
+        for res in reservations:
+            reservations_by_line.setdefault(res.order_line_id, []).append(res)
+
+    # Batch 4: SupplierVariants & Suppliers
+    sv_ids = list({r.supplier_variant_id for res_list in reservations_by_line.values() for r in res_list})
+    sv_by_id: dict[uuid.UUID, SupplierVariant] = {}
+    active_sv_by_variant: dict[int, SupplierVariant] = {}
+    if sv_ids or variant_ids:
+        sv_conditions = []
+        if sv_ids:
+            sv_conditions.append(SupplierVariant.id.in_(sv_ids))
+        if variant_ids:
+            sv_conditions.append(
+                (SupplierVariant.variant_id.in_(variant_ids)) & SupplierVariant.active.is_(True)
+            )
+        sv_rows = db.scalars(
+            select(SupplierVariant)
+            .where(or_(*sv_conditions))
+            .options(joinedload(SupplierVariant.supplier))
+        ).unique().all()
+        for sv in sv_rows:
+            sv_by_id[sv.id] = sv
+            if sv.active:
+                active_sv_by_variant[sv.variant_id] = sv
+
+    vendor_ids = list({
+        v.product.vendor_id
+        for v in variant_by_id.values()
+        if v.product is not None and v.product.vendor_id is not None
+    })
+    vendor_by_id: dict[uuid.UUID, Supplier] = {}
+    if vendor_ids:
+        vendors = db.scalars(select(Supplier).where(Supplier.id.in_(vendor_ids))).all()
+        vendor_by_id = {s.id: s for s in vendors}
+
+    # Build enriched lines & cost totals
+    enriched_lines: list[AdminOrderLineDetailSchema] = []
+    total_acquisition_cost_minor = 0
+
+    for line in order.lines:
+        base_line = base_lines_by_id[line.id]
+        variant = variant_by_id.get(line.variant_id)
+        product = variant.product if variant else None
+
+        line_res = reservations_by_line.get(line.id, [])
+        active_res = [r for r in line_res if r.stage not in ("cancelled", "returned")]
+        primary_res = active_res[0] if active_res else (line_res[0] if line_res else None)
+
+        reservation_stage = primary_res.stage if primary_res else None
+        reservation_quantity = (
+            sum(r.quantity for r in active_res)
+            if active_res
+            else (primary_res.quantity if primary_res else None)
+        )
+        legacy_stock_hold = any(bool(r.legacy_stock_hold) for r in line_res)
+
+        supplier: Supplier | None = None
+        if primary_res and primary_res.supplier_variant_id in sv_by_id:
+            supplier = sv_by_id[primary_res.supplier_variant_id].supplier
+        elif line.variant_id in active_sv_by_variant:
+            supplier = active_sv_by_variant[line.variant_id].supplier
+        elif product is not None and product.vendor_id is not None:
+            supplier = vendor_by_id.get(product.vendor_id)
+
+        line_cost_minor = (
+            line.acquisition_cost_minor
+            if line.acquisition_cost_minor is not None
+            else (line.unit_cost_minor or 0) * line.quantity
+        )
+        total_acquisition_cost_minor += line_cost_minor
+
+        enriched_lines.append(
+            AdminOrderLineDetailSchema(
+                **base_line.model_dump(),
+                product_id=product.id if product else None,
+                product_slug=product.slug if product else None,
+                image_url=_resolve_line_image_url(product, line.variant_id, media_by_product),
+                unit_cost_minor=line.unit_cost_minor,
+                acquisition_cost_minor=line.acquisition_cost_minor,
+                ownership_source=line.ownership_source or "vendor_consignment",
+                supplier_id=supplier.id if supplier else None,
+                supplier_name=supplier.name if supplier else None,
+                supplier_handle=supplier.slug if supplier else None,
+                reservation_stage=reservation_stage,
+                reservation_quantity=reservation_quantity,
+                legacy_stock_hold=legacy_stock_hold,
+            )
+        )
+
+    # Batch 5: Customer risk & order history summary
+    customer_summary: AdminOrderCustomerSummarySchema | None = None
+    if order.customer_id is not None:
+        customer = db.get(Customer, order.customer_id)
+        if customer is not None:
+            stats_row = db.execute(
+                select(
+                    func.count(Order.id).label("total_orders"),
+                    func.coalesce(
+                        func.sum(case((Order.order_status == "delivered", 1), else_=0)), 0
+                    ).label("delivered_orders"),
+                    func.coalesce(
+                        func.sum(case((Order.order_status == "rto", 1), else_=0)), 0
+                    ).label("rto_orders"),
+                ).where(Order.customer_id == customer.id)
+            ).first()
+            total_orders = int(stats_row.total_orders or 0) if stats_row is not None else 0
+            delivered_orders = int(stats_row.delivered_orders or 0) if stats_row is not None else 0
+            rto_orders = int(stats_row.rto_orders or 0) if stats_row is not None else 0
+            customer_summary = AdminOrderCustomerSummarySchema(
+                customer_id=customer.id,
+                total_orders=total_orders,
+                delivered_orders=delivered_orders,
+                rto_orders=rto_orders,
+                reliability_pct=_calc_reliability_pct(delivered_orders, rto_orders),
+                is_vip=(customer.risk_flag == "vip"),
+                is_blacklisted=bool(customer.cod_blocked or customer.risk_flag == "watchlist"),
+            )
+
+    outbound_shipping = sum((s.shipping_cost_minor or 0) for s in order.shipments)
+    rto_cost = sum((s.rto_courier_cost_minor or 0) for s in order.shipments)
+    refunded_sales = sum(
+        r.refund_amount_minor
+        for r in order.returns
+        if r.status == "completed" and r.return_type == "refund_bank_transfer"
+    )
+    returned_cogs = sum(
+        (r.restocked_cost_minor or 0)
+        for r in order.returns
+        if r.status == "completed"
+    )
+    if order.order_status in {"cancelled", "rto", "rto_initiated", "rto_delivered"}:
+        estimated_contribution_minor = -outbound_shipping - rto_cost
+    else:
+        estimated_contribution_minor = (
+            order.total_minor
+            - total_acquisition_cost_minor
+            - outbound_shipping
+            - rto_cost
+            - refunded_sales
+            + returned_cogs
+        )
+
+    base_data = base.model_dump()
+    base_data["lines"] = enriched_lines
+    return AdminOrderDetailResponse(
+        **base_data,
+        customer_summary=customer_summary,
+        shipping_rule_snapshot=order.shipping_rule_snapshot,
+        payment_instructions_reference=order.payment_instructions_reference,
+        payment_review_note=order.payment_review_note,
+        total_acquisition_cost_minor=total_acquisition_cost_minor,
+        estimated_contribution_minor=estimated_contribution_minor,
     )
 
 

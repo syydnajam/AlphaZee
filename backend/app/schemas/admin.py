@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Optional, Literal
+from typing import Any, Optional, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.orders import OrderResponseSchema
+from app.schemas.orders import OrderLineResponseSchema, OrderResponseSchema
 
 
 class InventoryMetricResponse(BaseModel):
@@ -64,6 +64,47 @@ class AdminOrderListResponse(BaseModel):
     page: int
     page_size: int
     hold_review_total: int = 0
+
+
+class AdminOrderLineDetailSchema(OrderLineResponseSchema):
+    """Enriched order line snapshot for the dedicated admin order detail page."""
+
+    product_id: Optional[str] = None
+    product_slug: Optional[str] = None
+    image_url: Optional[str] = None
+    unit_cost_minor: Optional[int] = None
+    acquisition_cost_minor: Optional[int] = None
+    ownership_source: str = "vendor_consignment"
+    supplier_id: Optional[uuid.UUID] = None
+    supplier_name: Optional[str] = None
+    supplier_handle: Optional[str] = None
+    reservation_stage: Optional[str] = None
+    reservation_quantity: Optional[int] = None
+    legacy_stock_hold: bool = False
+
+
+class AdminOrderCustomerSummarySchema(BaseModel):
+    """Compact customer COD risk & order history summary for order detail."""
+
+    customer_id: uuid.UUID
+    total_orders: int = 0
+    delivered_orders: int = 0
+    rto_orders: int = 0
+    reliability_pct: Optional[float] = None
+    is_vip: bool = False
+    is_blacklisted: bool = False
+
+
+class AdminOrderDetailResponse(OrderResponseSchema):
+    """Full enriched order detail response for `/orders/:id`."""
+
+    lines: list[AdminOrderLineDetailSchema]
+    customer_summary: Optional[AdminOrderCustomerSummarySchema] = None
+    shipping_rule_snapshot: Optional[dict[str, Any]] = None
+    payment_instructions_reference: Optional[str] = None
+    payment_review_note: Optional[str] = None
+    total_acquisition_cost_minor: int = 0
+    estimated_contribution_minor: int = 0
 
 
 class SupplierCreateRequest(BaseModel):
