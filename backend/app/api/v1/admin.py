@@ -212,7 +212,6 @@ def get_inventory_summary_endpoint(db: Session = Depends(get_db)) -> InventorySu
         ).all():
             media_by_product.setdefault(link.product_id, []).append(link)
 
-    avail_map = compute_public_availability(db, variants) if variants else {}
     open_shortage_pairs = set(
         db.execute(
             select(VendorStockShortage.vendor_id, VendorStockShortage.variant_id).where(
@@ -227,6 +226,24 @@ def get_inventory_summary_endpoint(db: Session = Depends(get_db)) -> InventorySu
         variant = sv.variant
         product = variant.product if variant else None
         balance = sv.balance
+        has_shortage = (sv.supplier_id, sv.variant_id) in open_shortage_pairs
+        pub_avail = None
+        if variant is not None:
+            if variant.availability.value != "available":
+                pub_avail = variant.availability.value
+            elif (
+                variant.is_active
+                and variant.price_minor is not None
+                and sv.supplier.status == "active"
+                and sv.supplier_cost_minor is not None
+                and sv.supplier_cost_minor >= 0
+                and summary.available > 0
+                and not has_shortage
+                and not (balance and balance.ownership_review_required)
+            ):
+                pub_avail = "available"
+            else:
+                pub_avail = "unavailable"
 
         items.append(
             InventoryMetricResponse(
@@ -249,8 +266,8 @@ def get_inventory_summary_endpoint(db: Session = Depends(get_db)) -> InventorySu
                 supplier_type=sv.supplier.supplier_type if sv.supplier else None,
                 supplier_cost_minor=sv.supplier_cost_minor,
                 retail_price_minor=variant.price_minor if variant else None,
-                public_availability=avail_map.get(sv.variant_id) if variant else None,
-                has_open_shortage=(sv.supplier_id, sv.variant_id) in open_shortage_pairs,
+                public_availability=pub_avail,
+                has_open_shortage=has_shortage,
                 ownership_review_required=bool(balance and balance.ownership_review_required),
                 last_counted_at=balance.last_counted_at if balance else None,
             )
