@@ -786,15 +786,15 @@ def list_admin_orders(
         base_stmt = base_stmt.where(or_(Order.order_number.ilike(term, escape='\\'),
                                        Order.customer_phone.ilike(term, escape='\\'),
                                        Order.utm_source.ilike(term, escape='\\')))
-    if start_date or end_date:
+    if isinstance(start_date, date) or isinstance(end_date, date):
         from app.services.financial_report import KARACHI_TZ
-        if start_date:
+        if isinstance(start_date, date):
             s_dt = datetime.combine(start_date, time.min, tzinfo=KARACHI_TZ).astimezone(timezone.utc)
             base_stmt = base_stmt.where(Order.placed_at >= s_dt)
-        if end_date:
+        if isinstance(end_date, date):
             e_dt = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=KARACHI_TZ).astimezone(timezone.utc)
             base_stmt = base_stmt.where(Order.placed_at < e_dt)
-    if attention and attention.strip().lower() == 'review_due':
+    if isinstance(attention, str) and attention.strip().lower() == 'review_due':
         base_stmt = base_stmt.where(*holds_due)
     if order_status:
         selection = order_status.strip().lower()
