@@ -9,9 +9,11 @@ const product = {id:'sample-ci',slug:'sample-ci',title:'SAMPLE CI tee',descripti
   const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
   try {
     for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
-      const page = await browser.newPage({viewport});
+      const page = await browser.newPage({viewport, reducedMotion: 'reduce'});
       const errors=[];
       page.on('pageerror', error=>errors.push(error.message));
+      await page.route('https://fonts.googleapis.com/**', route => route.fulfill({contentType:'text/css', body:''}));
+      await page.route('https://fonts.gstatic.com/**', route => route.abort());
       await page.route('**/api/v1/**', async route=>{
         const path = new URL(route.request().url()).pathname;
         let body, status=200;
@@ -29,7 +31,7 @@ const product = {id:'sample-ci',slug:'sample-ci',title:'SAMPLE CI tee',descripti
       await page.goto(origin+'/');
       await page.locator('a.product-card-title-link').waitFor();
       await page.locator('a.product-card-title-link').click();
-      await page.waitForURL('**/products/sample-ci');
+      await page.waitForFunction(() => window.location.pathname.endsWith('/products/sample-ci'));
       await page.getByRole('heading',{name:product.title,exact:true}).waitFor();
       await page.reload();
       await page.getByRole('heading',{name:product.title,exact:true}).waitFor();

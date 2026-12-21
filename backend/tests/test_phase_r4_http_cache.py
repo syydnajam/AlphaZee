@@ -60,7 +60,10 @@ def test_public_catalog_http_cache_headers_and_etag_304(client, db_session, test
             res = client.get(path)
             assert res.status_code == 200, path
             cc = res.headers.get("Cache-Control", "")
-            assert "public" in cc and "max-age=15" in cc and "stale-while-revalidate=60" in cc, (path, cc)
+            if path == "/api/v1/products/r4-prod":
+                assert "public" in cc and "max-age=0" in cc and "must-revalidate" in cc, (path, cc)
+            else:
+                assert "public" in cc and "max-age=15" in cc and "stale-while-revalidate=60" in cc, (path, cc)
             etag = res.headers.get("ETag")
             assert etag, f"Missing ETag on {path}"
 
