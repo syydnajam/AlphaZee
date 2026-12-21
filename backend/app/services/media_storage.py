@@ -110,6 +110,27 @@ def object_path(key):
     return path
 
 
+def trash_dir():
+    root = settings.catalog_media_root.expanduser().resolve()
+    tdir = root / 'trash'
+    if tdir.is_symlink():
+        raise RuntimeError('Media directories must not be symlinks')
+    tdir.mkdir(parents=True, exist_ok=True)
+    if tdir.resolve().parent != root:
+        raise RuntimeError('Unsafe media directory')
+    return tdir
+
+
+def trash_path(key):
+    if not re.fullmatch(r'[a-f0-9]{32}\.(jpg|png|webp|mp4|webm)', key):
+        raise CatalogError('invalid_storage_key', 'Invalid media key', 404)
+    tdir = trash_dir()
+    path = tdir / key
+    if path.is_symlink() or path.resolve().parent != tdir:
+        raise CatalogError('invalid_storage_key', 'Unsafe media path', 404)
+    return path
+
+
 VARIANT_SPECS = {
     'thumb': {'max_dim': 300, 'quality': 80, 'method': 4},
     'card': {'max_dim': 800, 'quality': 82, 'method': 4},

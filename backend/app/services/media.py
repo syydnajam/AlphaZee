@@ -1,7 +1,7 @@
 """Media transactions serialize reference edits/deletion; files precede ready rows."""
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import os
 import shutil
@@ -283,7 +283,8 @@ def ingest(db, upload, owner=None, *, authorize_publication=None, job=None):
                               creator_id=creator_id, state='ready', **p_metadata))
             db.flush()
         asset = MediaAsset(id=identifier, storage_key=key, original_name=upload.filename,
-                           creator_id=creator_id, state='ready', poster_id=poster_id, **metadata)
+                           creator_id=creator_id, state='ready', poster_id=poster_id,
+                           original_upload_bytes=job.byte_size if job is not None else count, **metadata)
         db.add(asset)
         db.flush()
         if current_job is not None:
@@ -792,6 +793,9 @@ def rename_asset(db, identifier, command):
     return asset
 
 
+TRASH_RETENTION_DAYS = 60
+
+
 def delete_asset(db, identifier, command):
     reference_lock(db)
     asset = locked(db, MediaAsset, identifier, command.expected_version)
@@ -799,18 +803,100 @@ def delete_asset(db, identifier, command):
     if any(references.values()):
         raise CatalogError('media_in_use', 'Detach this asset from all products, collections and video posters first', 409,
                            fields=[{'field': 'usage', 'message': references}])
-    asset.state = 'deleted'
+    now = datetime.now(timezone.utc)
+    asset.state = 'trashed'
+    asset.trashed_at = now
+    asset.purge_after_at = now + timedelta(days=TRASH_RETENTION_DAYS)
     asset.poster_id = None
     asset.edit_version += 1
-    path = storage.object_path(asset.storage_key)
+    src_path = storage.object_path(asset.storage_key)
+    dst_path = storage.trash_path(asset.storage_key)
     db.commit()
-    evict_media_metadata_cache(identifier)
-    # Tombstone first: a failed unlink cannot make deleted bytes publicly accessible.
+    evict_media_metadata_cache(identifier, db=db)
+    # Move master to 60-day trash and delete WebP derivatives immediately to free space.
     try:
-        path.unlink(missing_ok=True)
+        if src_path.is_file():
+            os.replace(src_path, dst_path)
         storage.delete_variants(asset.storage_key)
-    except OSError: pass  # scoped cleanup retries the tombstoned object later
-    return {'id': identifier, 'state': 'deleted'}
+    except OSError:
+        pass
+    return {'id': identifier, 'state': 'trashed', 'deleted': True, 'purge_after_at': asset.purge_after_at.isoformat()}
+
+
+def restore_trashed_asset(db, identifier: str):
+    reference_lock(db)
+    asset = db.get(MediaAsset, identifier)
+    if asset is None or asset.state != 'trashed':
+        raise CatalogError('not_in_trash', 'Media asset is not in 60-day trash', 404)
+    src_trash = storage.trash_path(asset.storage_key)
+    dst_obj = storage.object_path(asset.storage_key)
+    if not src_trash.is_file() and not dst_obj.is_file():
+        raise CatalogError('media_missing', 'Master file no longer exists on disk', 404)
+    if src_trash.is_file():
+        os.replace(src_trash, dst_obj)
+    asset.state = 'ready'
+    asset.trashed_at = None
+    asset.purge_after_at = None
+    asset.edit_version += 1
+    db.commit()
+    evict_media_metadata_cache(identifier, db=db)
+    if asset.kind == 'image':
+        for vname in storage.VARIANT_SPECS:
+            try:
+                storage.ensure_image_variant(asset.storage_key, vname)
+            except CatalogError:
+                pass
+    warm_admin_recent_media_cache(db, kinds=(None, asset.kind))
+    return owner_asset(asset, db)
+
+
+def purge_trashed_asset(db, identifier: str):
+    reference_lock(db)
+    asset = db.get(MediaAsset, identifier)
+    if asset is None or asset.state != 'trashed':
+        raise CatalogError('not_in_trash', 'Media asset is not in 60-day trash', 404)
+    freed = 0
+    for p in (storage.trash_path(asset.storage_key), storage.object_path(asset.storage_key)):
+        try:
+            if p.is_file():
+                freed += p.stat().st_size
+                p.unlink(missing_ok=True)
+        except OSError:
+            pass
+    storage.delete_variants(asset.storage_key)
+    asset.state = 'deleted'
+    asset.purge_after_at = None
+    asset.edit_version += 1
+    db.commit()
+    evict_media_metadata_cache(identifier, db=db)
+    return {'id': identifier, 'state': 'deleted', 'freed_bytes': freed}
+
+
+def purge_expired_trash(db, *, force_all: bool = False):
+    reference_lock(db)
+    now = datetime.now(timezone.utc)
+    stmt = select(MediaAsset).where(MediaAsset.state == 'trashed')
+    if not force_all:
+        stmt = stmt.where(MediaAsset.purge_after_at.is_not(None), MediaAsset.purge_after_at <= now)
+    rows = db.scalars(stmt).all()
+    purged_count = 0
+    freed_bytes = 0
+    for asset in rows:
+        for p in (storage.trash_path(asset.storage_key), storage.object_path(asset.storage_key)):
+            try:
+                if p.is_file():
+                    freed_bytes += p.stat().st_size
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        storage.delete_variants(asset.storage_key)
+        asset.state = 'deleted'
+        asset.purge_after_at = None
+        asset.edit_version += 1
+        purged_count += 1
+        evict_media_metadata_cache(asset.id, db=db)
+    db.commit()
+    return {'purged_count': purged_count, 'freed_bytes': freed_bytes}
 
 
 def cleanup(db, minimum_age_hours=24, dry_run=True):

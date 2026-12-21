@@ -50,7 +50,8 @@ def new_db_engine(*, pool_size: int, max_overflow: int, database_url: str | None
             return
         elapsed_ms = (time.monotonic() - started) * 1000.0
         if elapsed_ms >= 500.0:
-            record_slow_db_query()
+            op = (_statement or "").lstrip().split(None, 1)[0].upper()[:16] or "SQL"
+            record_slow_db_query(elapsed_ms=elapsed_ms, op=op)
             logger.warning(
                 "Slow SQL query elapsed_ms=%.1f request_id=%s",
                 elapsed_ms,

@@ -38,9 +38,10 @@ class MediaAsset(Base):
     __tablename__ = 'media_assets'
     __table_args__ = (
         CheckConstraint("kind IN ('image', 'video')", name='ck_media_kind'),
-        CheckConstraint("state IN ('ready', 'deleted')", name='ck_media_state'),
+        CheckConstraint("state IN ('ready', 'trashed', 'deleted')", name='ck_media_state'),
         CheckConstraint('byte_size > 0 AND width > 0 AND height > 0', name='ck_media_dimensions'),
         CheckConstraint('duration_ms IS NULL OR duration_ms BETWEEN 1 AND 120000', name='ck_media_duration'),
+        Index('ix_media_assets_purge_after', 'purge_after_at'),
     )
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     storage_key: Mapped[str] = mapped_column(String(50), unique=True)
@@ -48,11 +49,14 @@ class MediaAsset(Base):
     kind: Mapped[str] = mapped_column(String(10))
     content_type: Mapped[str] = mapped_column(String(30))
     byte_size: Mapped[int] = mapped_column(Integer)
+    original_upload_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     checksum: Mapped[str] = mapped_column(String(64))
     width: Mapped[int] = mapped_column(Integer)
     height: Mapped[int] = mapped_column(Integer)
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     state: Mapped[str] = mapped_column(String(10), default='ready')
+    trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    purge_after_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     edit_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text('1'))
     poster_id: Mapped[str | None] = mapped_column(ForeignKey('media_assets.id', ondelete='RESTRICT'))
     poster: Mapped['MediaAsset | None'] = relationship(remote_side='MediaAsset.id')

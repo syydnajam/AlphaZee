@@ -25,6 +25,7 @@ const product = {id:'sample-ci',slug:'sample-ci',title:'SAMPLE CI tee',descripti
         else if (path.endsWith('/hero/slides')) body={slides:[]};
         else if (path.endsWith('/products/hero')) body=[];
         else if (path.includes('/settings')) body={};
+        else if (path.endsWith('/analytics/events')) {body=null;status=204;}
         else {body={detail:'Unexpected CI request'};status=404;}
         await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
       });

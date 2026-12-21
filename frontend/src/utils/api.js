@@ -191,6 +191,29 @@ export function fetchOwnerMediaAsset(id) { return request(`/admin/media/${encode
 export function fetchOwnerMediaDetail(id) { return request(`/admin/media/${encodeURIComponent(id)}/detail`); }
 export function fetchMediaStorageSummary() { return request('/admin/media/storage-summary'); }
 export function rebuildMediaVariants(id) { return ownerCatalogWrite(`/admin/media/${encodeURIComponent(id)}/rebuild-variants`, {}); }
+
+export function fetchServerMonitoringDashboard(nodeId = null) {
+  const qs = nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : '';
+  return request(`/admin/server/dashboard${qs}`);
+}
+export function fetchServerMediaTrash({ page = 1, pageSize = 20 } = {}) {
+  return request(`/admin/server/trash?page=${page}&page_size=${pageSize}`);
+}
+export function restoreServerTrashedMedia(assetId) {
+  return ownerCatalogWrite(`/admin/server/trash/${encodeURIComponent(assetId)}/restore`, {});
+}
+export function purgeServerTrashedMedia(assetId) {
+  return ownerCatalogWrite(`/admin/server/trash/${encodeURIComponent(assetId)}/purge`, {});
+}
+export function purgeServerTrashBulk(forceAll = false) {
+  return ownerCatalogWrite('/admin/server/trash/purge', { force_all: Boolean(forceAll) });
+}
+export function runServerProbe() {
+  return ownerCatalogWrite('/admin/server/probe', {});
+}
+export function flushServerCaches() {
+  return ownerCatalogWrite('/admin/server/cache/flush', {});
+}
 export function saveProductMedia(id, payload) { return ownerCatalogWrite(`/admin/media/products/${encodeURIComponent(id)}`, payload); }
 export function attachProductMedia(id, payload) { return ownerCatalogWrite(`/admin/media/products/${encodeURIComponent(id)}/attach`, payload); }
 export function detachProductMedia(id, payload) { return ownerCatalogWrite(`/admin/media/products/${encodeURIComponent(id)}/detach`, payload); }

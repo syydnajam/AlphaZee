@@ -286,7 +286,7 @@ def test_attach_versus_delete_is_serialized(test_engine, sample_password_hash):
         with Session(test_engine) as db:
             asset = db.get(MediaAsset, asset_id)
             attached = db.scalar(select(ProductMedia.id).where(ProductMedia.asset_id == asset_id))
-            assert (asset.state == 'ready' and attached and file.exists()) or (asset.state == 'deleted' and not attached and not file.exists())
+            assert (asset.state == 'ready' and attached and file.exists()) or (asset.state in ('trashed', 'deleted') and not attached and not file.exists())
     finally:
         with Session(test_engine) as db:
             db.execute(delete(ProductMedia).where(ProductMedia.product_id == product_id))

@@ -69,6 +69,7 @@ import { mountOrderDetailPage } from './admin/OrderDetailPage.js';
 import { mountInventoryDetailPage } from './admin/InventoryDetailPage.js';
 import { mountOverviewCommandCenter } from './admin/OverviewCommandCenter.js';
 import { mountMediaDetailPage } from './admin/MediaDetailPage.js';
+import { mountServerMonitoringPage } from './admin/ServerMonitoringPage.js';
 import {
   fmtCode,
   fmtCount,
@@ -103,6 +104,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   let inventoryDetailView = null;
   let overviewView = null;
   let mediaDetailView = null;
+  let serverView = null;
   let supplierDetailView = null;
   let pendingCatalogOptions = null;
   let stockHoldViews = [];
@@ -427,6 +429,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       ['returns', 'Returns and exchanges'], ['coupons', 'Coupons & Promos'],
       ['expenses', 'Business Expenses'],
       ['analytics', 'Reports & Analytics'],
+      ['server', 'Server & Health'],
       ['settings', 'Store Settings']
     ];
     const icons = new Map([...nav.querySelectorAll('.admin-tab-btn')].map(button =>
@@ -836,6 +839,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     inventoryDetailView?.destroy?.(); inventoryDetailView = null;
     overviewView?.destroy?.(); overviewView = null;
     mediaDetailView?.destroy?.(); mediaDetailView = null;
+    serverView?.destroy?.(); serverView = null;
     supplierDetailView?.destroy?.(); supplierDetailView = null;
     dirty = false;
     contentArea.innerHTML = '<div style="text-align: center; color: rgba(255, 255, 255, 0.5); padding: 40px 0;">Loading data...</div>';
@@ -1016,6 +1020,21 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         await renderBusinessExpenses(contentArea, view);
       } else if (activeTab === 'analytics') {
         await renderAnalyticsTab(contentArea, view);
+      } else if (activeTab === 'server') {
+        serverView = mountServerMonitoringPage(contentArea, {
+          isCurrent: () => view === viewGeneration && authenticated,
+          onTeleport: target => {
+            const [rawSection, rawSearch] = String(target || '').split('?');
+            const section = rawSection === 'reports' ? 'analytics' : rawSection;
+            const urlSection = rawSection === 'analytics' ? 'reports' : rawSection;
+            navigatePath(adminPath(rawSearch ? `${urlSection}?${rawSearch}` : urlSection));
+            activeTab = section || 'overview';
+            updateNavigation();
+            loadActiveTabData();
+          },
+          showAlert: msg => showSessionMessage(msg),
+        });
+        await serverView.ready;
       } else if (activeTab === 'settings') {
         await renderSettingsTab(contentArea, view);
       } else if (['products', 'collections', 'media', 'hero'].includes(activeTab)) {

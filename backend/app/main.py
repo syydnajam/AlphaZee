@@ -20,13 +20,21 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import OperationalError, TimeoutError as DatabaseTimeout
 
-from app.request_context import record_transient_db_error, request_id_var, resolve_request_id
+from app.request_context import (
+    begin_http_request,
+    end_http_request,
+    record_transient_db_error,
+    request_id_var,
+    resolve_request_id,
+    route_var,
+)
 
 logger = logging.getLogger("alphazee.api")
 
 from app.api.v1 import admin as admin_router
 from app.api.v1 import analytics as analytics_router
 from app.api.v1 import auth as auth_router
+from app.api.v1 import server_monitoring as server_monitoring_router
 from app.api.v1 import catalog as catalog_router
 from app.api.v1 import coupons as coupons_router
 from app.api.v1 import health as health_router
@@ -99,6 +107,7 @@ app.include_router(store_settings_router.public_router, prefix="/api/v1")
 app.include_router(store_settings_router.admin_router, prefix="/api/v1")
 app.include_router(customers_router.admin_router, prefix="/api/v1")
 app.include_router(analytics_router.router, prefix="/api/v1")
+app.include_router(server_monitoring_router.router, prefix="/api/v1")
 app.include_router(seo_router.router)
 
 
@@ -107,9 +116,27 @@ async def private_owner_responses(request: Request, call_next):
     req_id = resolve_request_id(request.headers.get('x-request-id'))
     request.state.request_id = req_id
     token = request_id_var.set(req_id)
+    rt_token = route_var.set(request.url.path)
+    started = begin_http_request()
+    status_code = 500
+    err_cls: str | None = None
     try:
         response = await call_next(request)
+        status_code = response.status_code
+    except Exception as exc:
+        err_cls = type(exc).__name__
+        raise
     finally:
+        route_obj = request.scope.get('route')
+        route_tpl = getattr(route_obj, 'path', None) or request.url.path
+        end_http_request(
+            started,
+            method=request.method,
+            route=route_tpl,
+            status_code=status_code,
+            error_class=err_cls,
+        )
+        route_var.reset(rt_token)
         request_id_var.reset(token)
     response.headers['X-Request-ID'] = req_id
     if request.url.path.startswith(('/api/v1/auth/', '/api/v1/vendor/', '/api/v1/admin/',

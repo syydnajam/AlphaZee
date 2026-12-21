@@ -1,6 +1,6 @@
 const ADMIN_SECTIONS = new Set([
   'overview', 'products', 'collections', 'hero', 'media', 'inventory',
-  'suppliers', 'orders', 'customers', 'returns', 'coupons', 'expenses', 'reports', 'settings',
+  'suppliers', 'orders', 'customers', 'returns', 'coupons', 'expenses', 'reports', 'server', 'settings',
 ]);
 
 function currentHostname(hostname) {
