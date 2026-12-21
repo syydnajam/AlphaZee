@@ -67,6 +67,7 @@ import { mountCustomersDirectory } from './admin/CustomersDirectory.js';
 import { mountCustomerDetailPage } from './admin/CustomerDetailPage.js';
 import { mountOrderDetailPage } from './admin/OrderDetailPage.js';
 import { mountInventoryDetailPage } from './admin/InventoryDetailPage.js';
+import { mountOverviewCommandCenter } from './admin/OverviewCommandCenter.js';
 import {
   fmtCode,
   fmtCount,
@@ -99,6 +100,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   let customersView = null;
   let orderDetailView = null;
   let inventoryDetailView = null;
+  let overviewView = null;
   let supplierDetailView = null;
   let pendingCatalogOptions = null;
   let stockHoldViews = [];
@@ -822,6 +824,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     customersView?.destroy(); customersView = null;
     orderDetailView?.destroy?.(); orderDetailView = null;
     inventoryDetailView?.destroy?.(); inventoryDetailView = null;
+    overviewView?.destroy?.(); overviewView = null;
     supplierDetailView?.destroy?.(); supplierDetailView = null;
     dirty = false;
     contentArea.innerHTML = '<div style="text-align: center; color: rgba(255, 255, 255, 0.5); padding: 40px 0;">Loading data...</div>';
@@ -1043,50 +1046,70 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
   // 1. Overview Tab
   async function renderOverviewTab(container, view) {
-    const data = await fetchAdminOverview();
-    if (view !== viewGeneration) return;
-    const overviewKpis = azKpiStrip([
-      {
-        label: 'Delivered sales',
-        valueHtml: fmtMoney(data.gross_revenue_minor ?? data.cash_received_minor ?? 0, { tone: 'positive' }),
-        sub: 'Bank prepayments and courier-held COD are tracked separately',
-      },
-      {
-        label: 'Total orders',
-        valueHtml: fmtCount(data.total_orders),
-        subHtml: `${fmtCount(data.pending_orders, 'pending action(s)')}`,
-      },
-      {
-        label: 'Active catalog SKUs',
-        valueHtml: fmtCount(data.total_skus),
-        sub: 'Linked to active suppliers',
-      },
-      {
-        label: 'Low stock alerts',
-        valueHtml: fmtCount(data.low_stock_skus),
-        tone: data.low_stock_skus > 0 ? 'danger' : 'success',
-        sub: '2 or fewer available to sell',
-      },
-    ], { columns: 4 }).replace('<section class="az-kpi-strip az-cols-4"', '<section id="owner-kpi-cards" class="az-kpi-strip az-cols-4"');
-    container.innerHTML = `
-      <div class="admin-financial-overview">${[
-        ['Cash received after refunds', data.cash_received_minor],
-        ['Courier-held COD', data.courier_held_cod_minor],
-        ['Refund outstanding', data.refund_outstanding_minor],
-        ['Estimated contribution', data.estimated_contribution_minor],
-      ].map(([label, amount]) => `<div><span>${escapeHtml(label)}</span><strong>${fmtMoney(amount ?? 0)}</strong></div>`).join('')}</div>
-      ${overviewKpis}
-    `;
-    const cards = container.querySelector('#owner-kpi-cards');
-    const ids = ['sales', 'orders', 'inventory', 'low_stock'];
-    if (cards) {
-      const nodes = Array.from(cards.children);
-      const layout = ownerPreferences?.dashboard_layout?.cards || ids.map(id => ({ id, visible: true }));
-      for (const card of layout) {
-        const node = nodes[ids.indexOf(card.id)];
-        if (node) { node.hidden = !card.visible; cards.append(node); }
+    function resolveTeleportTarget(target) {
+      const [rawSection, rawSearch] = String(target || '').split('?');
+      const section = rawSection === 'reports' ? 'analytics' : rawSection;
+      const urlSection = rawSection === 'analytics' ? 'reports' : rawSection;
+      const fullPath = adminPath(rawSearch ? `${urlSection}?${rawSearch}` : urlSection);
+      if (rawSection === 'orders') {
+        const qp = new URLSearchParams(rawSearch || '');
+        ordersStatus = qp.get('status') || '';
+        ordersSearch = qp.get('q') || '';
+        ordersPage = 1;
+      } else if (rawSection === 'returns') {
+        const qp = new URLSearchParams(rawSearch || '');
+        const st = qp.get('status') || '';
+        returnsStatus = st === 'open' ? '' : st;
       }
+      navigatePath(fullPath);
+      activeTab = section || 'overview';
+      updateNavigation();
+      loadActiveTabData();
     }
+
+    overviewView = mountOverviewCommandCenter(container, {
+      isCurrent: () => view === viewGeneration && authenticated,
+      ownerPreferences,
+      onTeleport: resolveTeleportTarget,
+      onOpenOrder: orderId => {
+        if (!orderId) return;
+        navigatePath(adminPath(`orders/${encodeURIComponent(orderId)}`));
+        activeTab = 'orders';
+        updateNavigation();
+        loadActiveTabData();
+      },
+      onSelectCustomer: customerId => {
+        if (!customerId) return;
+        navigatePath(adminPath(`customers/${encodeURIComponent(customerId)}`));
+        activeTab = 'customers';
+        updateNavigation();
+        loadActiveTabData();
+      },
+      onSelectSupplier: handle => {
+        if (!handle) return;
+        navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}`));
+        activeTab = 'suppliers';
+        updateNavigation();
+        loadActiveTabData();
+      },
+      onSelectSupplierLedger: handle => {
+        if (!handle) return;
+        navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}/ledger`));
+        activeTab = 'suppliers';
+        updateNavigation();
+        loadActiveTabData();
+      },
+      onOpenInventoryDetail: svId => {
+        if (!svId) return;
+        navigatePath(adminPath(`inventory/${encodeURIComponent(svId)}`));
+        activeTab = 'inventory';
+        updateNavigation();
+        loadActiveTabData();
+      },
+      onOpenRemit: (shipmentId, openerBtn) => openSettlement(shipmentId, openerBtn, view),
+      showAlert: msg => showSessionMessage(msg),
+    });
+    await overviewView.ready;
   }
 
   function openDispatchModal(orderId, opener) {
@@ -1123,8 +1146,23 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
   // 2. Orders Tab
   async function renderOrdersTab(container, view) {
-    const orderId = new URLSearchParams(window.location?.search || '').get('order_id');
-    const res = await fetchAdminOrders({ orderId, page:ordersPage, status:ordersStatus, search:ordersSearch });
+    const qp = new URLSearchParams(window.location?.search || '');
+    const orderId = qp.get('order_id');
+    const dateSingle = qp.get('date');
+    const startDate = qp.get('start_date') || dateSingle || null;
+    const endDate = qp.get('end_date') || dateSingle || null;
+    const attention = qp.get('attention') || null;
+    if (qp.has('status')) ordersStatus = qp.get('status') || '';
+    if (qp.has('q')) ordersSearch = qp.get('q') || '';
+    const res = await fetchAdminOrders({
+      orderId,
+      page: ordersPage,
+      status: ordersStatus,
+      search: ordersSearch,
+      startDate,
+      endDate,
+      attention,
+    });
     if (view !== viewGeneration) return;
     const orders = res.orders || [];
 
@@ -1779,8 +1817,9 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     if (view !== viewGeneration) return;
     const items = res.items || [];
 
-    let searchQuery = '';
-    let activeFilter = 'all'; // 'all', 'low', 'zero', 'normal'
+    const invQp = new URLSearchParams(window.location?.search || '');
+    let searchQuery = invQp.get('q') || '';
+    let activeFilter = invQp.get('filter') || 'all'; // 'all', 'low', 'zero', 'low_or_zero', 'alerts', 'normal'
 
     function renderInventoryView() {
       if (view !== viewGeneration) return;
@@ -1796,6 +1835,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const filtered = items.filter(it => {
         if (activeFilter === 'low' && !(it.available_to_sell < 3 && it.available_to_sell > 0)) return false;
         if (activeFilter === 'zero' && it.available_to_sell !== 0) return false;
+        if (activeFilter === 'low_or_zero' && !(it.available_to_sell < 3 || it.has_open_shortage || it.ownership_review_required)) return false;
+        if (activeFilter === 'alerts' && !(it.has_open_shortage || it.ownership_review_required)) return false;
         if (activeFilter === 'normal' && it.available_to_sell < 3) return false;
 
         if (q) {

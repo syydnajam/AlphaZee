@@ -336,6 +336,22 @@ def create_customer_order(
 
     if created:
         cache.increment_funnel_counter("checkout_succeeded")
+        try:
+            from app.models.analytics import StorefrontFunnelEvent
+            sess_key = (checkout_session_hash(checkout_token) or "")[:64] or str(order.id)
+            db.add(
+                StorefrontFunnelEvent(
+                    session_key=sess_key,
+                    event_type="order_placed",
+                    order_id=order.id,
+                    utm_source=(payload.utm_source or "").strip()[:100] or None,
+                    utm_medium=(payload.utm_medium or "").strip()[:100] or None,
+                    utm_campaign=(payload.utm_campaign or "").strip()[:100] or None,
+                )
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
     set_order_session_cookie(response, session_token)
     return OrderCreateResponseSchema(
         **_order_to_response(order, newly_created=created).model_dump(),

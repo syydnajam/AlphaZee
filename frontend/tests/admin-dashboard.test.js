@@ -75,7 +75,7 @@ test('late private responses cannot overwrite login after session expiry', async
   install('/admin');
   let release;
   globalThis.fetch = async url => {
-    if (url.endsWith('/overview')) return await new Promise(resolve => { release = resolve; });
+    if (url.includes('/overview')) return await new Promise(resolve => { release = resolve; });
     return { ok: true, status: 200, json: async () => ({ csrf_token: 'SAMPLE-csrf' }) };
   };
   const dashboard = initAdminDashboard(); await flush();

@@ -8,6 +8,7 @@ import { getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeL
 import { escapeHtml, createSafeImageElement } from '../utils/dom.js';
 import { abandonPendingOrder, fetchCheckoutQuote, submitOrder, uploadReceiptFile, validateCoupon, recoverPendingOrder, getPendingCheckoutAttempt, ApiError } from '../utils/api.js';
 import { getStoredUtmParams } from '../utils/utm.js';
+import { trackFunnelEvent } from '../utils/funnelTracker.js';
 
 export function createCheckoutView(onClose) {
   const modal = document.createElement('div');
@@ -963,6 +964,7 @@ export function createCheckoutView(onClose) {
       updateRadioStyle();
     }
     overlay.open();
+    trackFunnelEvent('checkout_start');
     cart.reconcileWithApi();
     renderCartState(cart.getState());
     updatePendingActions();

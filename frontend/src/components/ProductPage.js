@@ -8,6 +8,7 @@ import { variantImage, resolveDistinctHoverUrl } from '../utils/productMedia.js'
 import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeLogistics.js';
 import { animate } from 'motion';
 import { flyToCart } from '../utils/flyToCart.js';
+import { trackFunnelEvent } from '../utils/funnelTracker.js';
 
 function safeAnimate(el, keyframes, options) {
   if (!el || typeof el.animate !== 'function') return;
@@ -539,6 +540,7 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
     }, {}, quantity);
 
     if (added) {
+      trackFunnelEvent('add_to_cart', { productId: currentProduct.id, variantId: active.id });
       const sourceEl = event?.currentTarget || container.querySelector('#btn-add-to-cart');
       flyToCart({ sourceEl, imageUrl: resolvedImageUrl });
     }
@@ -685,6 +687,7 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       const prod = await fetchProductBySlug(slug);
       if (currentGen !== loadGeneration) return;
       currentProduct = prod;
+      if (prod?.id) trackFunnelEvent('product_view', { productId: prod.id });
 
       // Select initial variant
       const variants = prod.variants || [];

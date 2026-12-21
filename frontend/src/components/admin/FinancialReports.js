@@ -18,10 +18,14 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
   let marketingAnalytics = null;
   let expandedOrderIds = new Set();
 
-  // Filters
-  let startDate = '';
-  let endDate = '';
-  let selectedPreset = 'all_time';
+  // Filters (hydrate from URL search params for Overview teleporting)
+  const urlParams = typeof window !== 'undefined' && window.location?.search
+    ? new URLSearchParams(window.location.search)
+    : new URLSearchParams();
+  let startDate = urlParams.get('start_date') || '';
+  let endDate = urlParams.get('end_date') || '';
+  let selectedPreset = urlParams.get('preset') || 'all_time';
+  const targetSection = urlParams.get('section') || '';
   let orderStatusFilter = '';
   let orderSearchQuery = '';
   let orderLimit = 50;
@@ -40,6 +44,14 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
       const todayStr = toIso(now);
       startDate = todayStr;
       endDate = todayStr;
+    } else if (preset === '7d') {
+      const firstDay = new Date(now.getTime() - 6 * 86400000);
+      startDate = toIso(firstDay);
+      endDate = toIso(now);
+    } else if (preset === '30d') {
+      const firstDay = new Date(now.getTime() - 29 * 86400000);
+      startDate = toIso(firstDay);
+      endDate = toIso(now);
     } else if (preset === 'this_month') {
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
       const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
@@ -51,6 +63,9 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
       startDate = toIso(firstDay);
       endDate = toIso(lastDay);
     }
+  }
+  if (!startDate && !endDate && selectedPreset && selectedPreset !== 'all_time') {
+    setDatePreset(selectedPreset);
   }
 
   async function loadData() {
@@ -83,6 +98,23 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
       orderEconomics = oEcon;
       marketingAnalytics = mkt;
       render();
+      if (targetSection) {
+        const sectionMap = {
+          'pnl-revenue': '#kpi-net-revenue',
+          'pnl-cogs': '#kpi-net-cogs',
+          'pnl-freight': '#kpi-total-overhead',
+          'pnl-result': '#kpi-operating-result',
+          'unit-economics': '#kpi-contribution',
+          'cash-reconciliation': '.rep-pnl-split',
+          'marketing-attribution': '.rep-card',
+        };
+        const sel = sectionMap[targetSection];
+        const targetEl = sel ? container.querySelector(sel) : null;
+        if (targetEl) {
+          targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          targetEl.classList?.add('az-teleport-highlight');
+        }
+      }
     } catch (err) {
       container.innerHTML = `
         <div style="padding: 16px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; color: #F87171; font-size: 0.8125rem; margin-bottom: 16px;">

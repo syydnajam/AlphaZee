@@ -47,9 +47,14 @@ function formatReliability(customer) {
 }
 
 export function mountCustomersDirectory(container, { isCurrent, onOpenOrder: _onOpenOrder, onSelectCustomer, onNavigatePath, showAlert }) {
+  const urlParams = typeof window !== 'undefined' && window.location?.search
+    ? new URLSearchParams(window.location.search)
+    : new URLSearchParams();
+  const initialRisk = urlParams.get('risk') || urlParams.get('filter') || 'all';
+  const validFilters = new Set(['all', 'repeat', 'karachi', 'other_cities', 'vip', 'watchlist']);
   const state = {
-    search: '',
-    filter: 'all', // all | repeat | karachi | other_cities | vip | watchlist
+    search: urlParams.get('q') || '',
+    filter: validFilters.has(initialRisk) ? initialRisk : 'all', // all | repeat | karachi | other_cities | vip | watchlist
     sort: 'last_order', // last_order | total_spent | orders | rto
     codBlocked: false,
     hasRto: false,

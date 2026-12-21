@@ -25,6 +25,7 @@ from app.request_context import record_transient_db_error, request_id_var, resol
 logger = logging.getLogger("alphazee.api")
 
 from app.api.v1 import admin as admin_router
+from app.api.v1 import analytics as analytics_router
 from app.api.v1 import auth as auth_router
 from app.api.v1 import catalog as catalog_router
 from app.api.v1 import coupons as coupons_router
@@ -97,6 +98,7 @@ app.include_router(admin_vendor_users_router.router, prefix="/api/v1")
 app.include_router(store_settings_router.public_router, prefix="/api/v1")
 app.include_router(store_settings_router.admin_router, prefix="/api/v1")
 app.include_router(customers_router.admin_router, prefix="/api/v1")
+app.include_router(analytics_router.router, prefix="/api/v1")
 app.include_router(seo_router.router)
 
 

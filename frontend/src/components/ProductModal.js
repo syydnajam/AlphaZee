@@ -8,6 +8,7 @@ import { extractPriceMinor, formatDisplayPrice } from '../utils/money.js';
 import { escapeHtml, sanitizeMediaUrl } from '../utils/dom.js';
 import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeLogistics.js';
 import { flyToCart } from '../utils/flyToCart.js';
+import { trackFunnelEvent } from '../utils/funnelTracker.js';
 
 export function createProductModal(onAddedToCart) {
   const modalContainer = document.createElement('div');
@@ -238,6 +239,7 @@ export function createProductModal(onAddedToCart) {
 
       close();
       if (added) {
+        trackFunnelEvent('add_to_cart', { productId: currentProduct.id, variantId: activeVariant.id });
         flyToCart({ sourceRect, imageUrl: resolvedImg });
       }
       if (onAddedToCart) onAddedToCart();

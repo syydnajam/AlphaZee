@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 from pydantic import BaseModel, Field
 
@@ -96,6 +96,18 @@ from app.schemas.returns import (
     AdminOrderReturnResponse,
     RefundExecutionRequest,
     RefundExecutionResponse,
+)
+from app.schemas.admin_overview import (
+    AdminOverviewDashboardResponse,
+    OverviewCodReceivablesResponse,
+    OverviewProductFunnelResponse,
+    OverviewRtoDiagnosticsResponse,
+)
+from app.services.overview_dashboard import (
+    build_overview_dashboard,
+    get_cod_receivables_detail,
+    get_product_funnel_detail,
+    get_rto_diagnostics_detail,
 )
 from app.services.finance import FinanceError, record_refund_execution, record_settlement
 from app.services.analytics import get_marketing_attribution_summary
@@ -750,6 +762,9 @@ def list_admin_orders(
     order_status: Optional[str] = Query(None, description="Filter by status: placed, confirmed, delivered, cancelled"),
     order_id: Optional[uuid.UUID] = Query(None),
     q: Optional[str] = Query(None, max_length=100),
+    start_date: Optional[date] = Query(None, description="Filter placed_at >= start_date (Asia/Karachi)"),
+    end_date: Optional[date] = Query(None, description="Filter placed_at <= end_date (Asia/Karachi)"),
+    attention: Optional[str] = Query(None, description="Filter by attention queue: review_due"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -769,7 +784,18 @@ def list_admin_orders(
     if q and q.strip():
         term = '%' + q.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
         base_stmt = base_stmt.where(or_(Order.order_number.ilike(term, escape='\\'),
-                                       Order.customer_phone.ilike(term, escape='\\')))
+                                       Order.customer_phone.ilike(term, escape='\\'),
+                                       Order.utm_source.ilike(term, escape='\\')))
+    if start_date or end_date:
+        from app.services.financial_report import KARACHI_TZ
+        if start_date:
+            s_dt = datetime.combine(start_date, time.min, tzinfo=KARACHI_TZ).astimezone(timezone.utc)
+            base_stmt = base_stmt.where(Order.placed_at >= s_dt)
+        if end_date:
+            e_dt = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=KARACHI_TZ).astimezone(timezone.utc)
+            base_stmt = base_stmt.where(Order.placed_at < e_dt)
+    if attention and attention.strip().lower() == 'review_due':
+        base_stmt = base_stmt.where(*holds_due)
     if order_status:
         selection = order_status.strip().lower()
         if selection == 'hold_review':
@@ -1427,6 +1453,73 @@ def get_admin_overview(db: Session = Depends(get_db)) -> AdminOverviewMetricsRes
     if cache_key is not None:
         cache.set_json(cache_key, result.model_dump(mode="json"), 15)
     return result
+
+
+@router.get(
+    "/overview/dashboard",
+    response_model=AdminOverviewDashboardResponse,
+    summary="Get full Overview Command Center metrics, trends, funnel, and action queue",
+)
+def get_admin_overview_dashboard(
+    preset: str = Query("30d", description="today, 7d, 30d, this_month, last_month, all_time, custom"),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> AdminOverviewDashboardResponse:
+    cache_key: str | None = None
+    if cache.cache_enabled():
+        scope = cache.db_scope(db)
+        cache_key = f"{cache.admin_overview_key(scope)}:dash:{preset}:{start_date}:{end_date}"
+        cached = cache.get_json(cache_key)
+        if isinstance(cached, dict):
+            try:
+                return AdminOverviewDashboardResponse.model_validate(cached)
+            except Exception:
+                pass
+    result = build_overview_dashboard(db, preset=preset, start_date=start_date, end_date=end_date)
+    if cache_key is not None:
+        cache.set_json(cache_key, result.model_dump(mode="json"), 15)
+    return result
+
+
+@router.get(
+    "/overview/cod-receivables",
+    response_model=OverviewCodReceivablesResponse,
+    summary="Get unremitted delivered COD shipments grouped by courier for drill-down drawer",
+)
+def get_overview_cod_receivables(
+    courier: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+) -> OverviewCodReceivablesResponse:
+    return get_cod_receivables_detail(db, courier=courier)
+
+
+@router.get(
+    "/overview/funnel-products",
+    response_model=OverviewProductFunnelResponse,
+    summary="Get per-product storefront funnel (views, cart adds, orders) for drill-down drawer",
+)
+def get_overview_funnel_products(
+    preset: str = Query("30d"),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> OverviewProductFunnelResponse:
+    return get_product_funnel_detail(db, preset=preset, start_date=start_date, end_date=end_date)
+
+
+@router.get(
+    "/overview/rto-diagnostics",
+    response_model=OverviewRtoDiagnosticsResponse,
+    summary="Get RTO breakdown by city, courier, and reason for drill-down drawer",
+)
+def get_overview_rto_diagnostics(
+    preset: str = Query("30d"),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    db: Session = Depends(get_db),
+) -> OverviewRtoDiagnosticsResponse:
+    return get_rto_diagnostics_detail(db, preset=preset, start_date=start_date, end_date=end_date)
 
 
 def _build_supplier_detail_response(

@@ -1,6 +1,7 @@
 import { capabilities } from './utils/capabilities.js';
 import { cart } from './utils/cart.js';
 import { captureLandingUtmParams } from './utils/utm.js';
+import { trackFunnelEvent } from './utils/funnelTracker.js';
 import { createHeader } from './components/Header.js';
 import { createHero } from './components/Hero.js';
 import { createCollectionsSection } from './components/Collections.js';
@@ -19,6 +20,7 @@ import { createOrderTrackingModal } from './components/OrderTrackingModal.js';
 export function initApp() {
   capabilities.refresh();
   captureLandingUtmParams();
+  trackFunnelEvent('store_visit');
   const app = document.getElementById('app');
   if (!app) return;
   app.classList?.add('storefront');

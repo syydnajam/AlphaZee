@@ -39,6 +39,7 @@ from app.models.store_settings import (  # noqa: F401
     StoreSettingsAuditLog,
     OwnerPreference,
 )
+from app.models.analytics import StorefrontFunnelEvent  # noqa: F401
 
 __all__ = [
     "Base",
@@ -77,6 +78,7 @@ __all__ = [
     "StoreSettings",
     "StoreSettingsAuditLog",
     "OwnerPreference",
+    "StorefrontFunnelEvent",
 ]
 
 

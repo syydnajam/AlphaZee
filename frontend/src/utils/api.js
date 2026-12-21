@@ -571,6 +571,37 @@ export async function fetchAdminOverview() {
   return request('/admin/overview');
 }
 
+export async function fetchAdminOverviewDashboard({ preset = '30d', startDate = null, endDate = null } = {}) {
+  const query = new URLSearchParams();
+  if (preset) query.set('preset', preset);
+  if (startDate) query.set('start_date', startDate);
+  if (endDate) query.set('end_date', endDate);
+  return request(`/admin/overview/dashboard?${query.toString()}`);
+}
+
+export async function fetchOverviewCodReceivables({ courier = null } = {}) {
+  const query = new URLSearchParams();
+  if (courier) query.set('courier', courier);
+  const qs = query.toString();
+  return request(`/admin/overview/cod-receivables${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchOverviewFunnelProducts({ preset = '30d', startDate = null, endDate = null } = {}) {
+  const query = new URLSearchParams();
+  if (preset) query.set('preset', preset);
+  if (startDate) query.set('start_date', startDate);
+  if (endDate) query.set('end_date', endDate);
+  return request(`/admin/overview/funnel-products?${query.toString()}`);
+}
+
+export async function fetchOverviewRtoDiagnostics({ preset = '30d', startDate = null, endDate = null } = {}) {
+  const query = new URLSearchParams();
+  if (preset) query.set('preset', preset);
+  if (startDate) query.set('start_date', startDate);
+  if (endDate) query.set('end_date', endDate);
+  return request(`/admin/overview/rto-diagnostics?${query.toString()}`);
+}
+
 /**
  * Fetch real-time inventory metrics across all active supplier variants.
  * @returns {Promise<{ items: Array, total_variants: number }>}
@@ -608,11 +639,14 @@ export async function adjustAdminInventory(payload) {
  * @param {number} [params.pageSize=20]
  * @returns {Promise<{ orders: Array, total: number, page: number, page_size: number }>}
  */
-export async function fetchAdminOrders({ status = null, page = 1, pageSize = 20, orderId = null, search = '' } = {}) {
+export async function fetchAdminOrders({ status = null, page = 1, pageSize = 20, orderId = null, search = '', startDate = null, endDate = null, attention = null } = {}) {
   const query = new URLSearchParams();
   if (orderId) query.set('order_id', orderId);
   if (search.trim()) query.set('q', search.trim());
   if (status && status !== 'all') query.set('order_status', status);
+  if (startDate) query.set('start_date', startDate);
+  if (endDate) query.set('end_date', endDate);
+  if (attention) query.set('attention', attention);
   query.set('page', String(page));
   query.set('page_size', String(pageSize));
   return request(`/admin/orders?${query.toString()}`);
