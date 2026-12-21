@@ -212,8 +212,13 @@ def place_order(db: Session, order_data: CreateOrderDTO) -> Order:
 
         product = products_by_id.get(variant.product_id)
         collection = collections_by_id.get(product.collection_id) if product and product.collection_id else None
-        if (product is None or product.status != 'published' or not product.is_active
-                or collection is None or not collection.is_active or variant.price_minor is None):
+        if (
+            product is None
+            or product.status != 'published'
+            or not product.is_active
+            or (product.collection_id is not None and (collection is None or not collection.is_active))
+            or variant.price_minor is None
+        ):
             raise ValueError('This product is no longer available for new orders.')
 
         if not variant.is_active or variant.availability != AvailabilityStatus.AVAILABLE:

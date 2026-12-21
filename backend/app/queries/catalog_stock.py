@@ -86,7 +86,7 @@ def variant_stock(db, identifier):
         if result['mapping']['ownership_review_required']: reasons.append('Review the ownership of legacy returned inventory')
         if result['mapping']['available_to_sell'] <= 0: reasons.append('Receive stock or review current holds')
     product = variant.product
-    if product.status != 'published' or not product.collection or not product.collection.is_active:
+    if product.status != 'published' or (product.collection_id is not None and (not product.collection or not product.collection.is_active)):
         reasons.append('Publish in an active collection before selling')
     result['readiness_reasons'] = reasons
     return result

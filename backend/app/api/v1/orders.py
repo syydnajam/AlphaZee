@@ -78,6 +78,7 @@ class CheckoutQuoteRequest(BaseModel):
 
 @router.post('/quote', dependencies=[Depends(require_checkout_enabled), Depends(require_trusted_origin)])
 def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db)):
+    from app.models.catalog import AvailabilityStatus, Collection, Product
     from app.models.inventory import SupplierVariant
     from app.queries.reservations import get_inventory_metrics_bulk
     from app.services.shipping import quote_shipping
@@ -89,7 +90,11 @@ def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db))
     try:
         variants_by_id = {
             v.id: v
-            for v in db.scalars(select(Variant).where(Variant.id.in_(quantities.keys())))
+            for v in db.scalars(
+                select(Variant)
+                .options(selectinload(Variant.product).selectinload(Product.collection))
+                .where(Variant.id.in_(quantities.keys()))
+            )
         }
         sv_by_variant = {
             sv.variant_id: sv
@@ -103,6 +108,16 @@ def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db))
             variant = variants_by_id.get(variant_id)
             if not variant or not variant.is_active or variant.price_minor is None:
                 raise ValueError('A cart item is unavailable. Refresh your cart.')
+            product = variant.product
+            collection = product.collection if product and product.collection_id else None
+            if (
+                product is None
+                or product.status != 'published'
+                or not product.is_active
+                or (product.collection_id is not None and (collection is None or not collection.is_active))
+                or variant.availability != AvailabilityStatus.AVAILABLE
+            ):
+                raise ValueError('This product is no longer available for new orders.')
             sv = sv_by_variant.get(variant_id)
             metric = metrics_by_sv.get(sv.id) if sv else None
             if sv is None or sv.supplier.status != 'active' or sv.supplier_cost_minor is None or metric is None or metric.available < quantity:

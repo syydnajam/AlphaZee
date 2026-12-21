@@ -291,3 +291,69 @@ def test_p1_checkout_quote_and_409_no_uuid_leak_and_p2_freshness(client, admin_c
     adm_prod = admin_client.get(f"/api/v1/admin/products/{prod.id}").json()
     assert adm_prod["variants"][0]["available_to_sell"] == 0
     assert adm_prod["variants"][0]["has_open_shortage"] is True
+
+
+def test_unassigned_published_product_checkout_allowed_and_inactive_collection_blocked(client, db_session, monkeypatch):
+    from app.config import settings
+    from app.queries.catalog_stock import variant_stock
+
+    monkeypatch.setattr(settings, "test_checkout_enabled", True)
+    monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "database_url", "postgresql://alphazee:pass@127.0.0.1:5433/alphazee_test")
+
+    prod, var, _sup, _sv, _bal = _create_published_product_with_stock(
+        db_session, slug=f"cot-{uuid.uuid4().hex[:6]}", sku=f"COT-{uuid.uuid4().hex[:6]}", on_hand=5
+    )
+    # Unassign collection (like Coat on production)
+    prod.collection_id = None
+    db_session.commit()
+
+    # Variant readiness must not report a false collection blocker
+    readiness = variant_stock(db_session, var.id)
+    assert readiness is not None
+    assert "Publish in an active collection before selling" not in readiness["readiness_reasons"]
+
+    # Quote & checkout must both succeed when collection_id is None
+    origin_headers = {"Origin": "http://localhost:3000"}
+    quote_ok = client.post(
+        "/api/v1/orders/quote",
+        headers=origin_headers,
+        json={"items": [{"variant_id": var.id, "quantity": 1}], "shipping_city": "Sargodha", "shipping_province": "Punjab"},
+    )
+    assert quote_ok.status_code == 200, quote_ok.text
+
+    sess = client.get("/api/v1/orders/checkout-session").json()
+    order_ok = client.post(
+        "/api/v1/orders",
+        headers={**origin_headers, "Idempotency-Key": sess["attempt_key"]},
+        json={
+            "customer_name": "Hammad Raza",
+            "customer_phone": "03007654321",
+            "shipping_address_line1": "House 12, Sargodha",
+            "shipping_city": "Sargodha",
+            "shipping_province": "Punjab",
+            "payment_method": "cod",
+            "items": [{"variant_id": var.id, "quantity": 1}],
+        },
+    )
+    assert order_ok.status_code == 201, order_ok.text
+
+    # Inactive collection must still be blocked in both quote and place_order
+    inactive_col = Collection(
+        id=f"col-inact-{uuid.uuid4().hex[:6]}",
+        name="Archived Col",
+        slug=f"col-inact-{uuid.uuid4().hex[:6]}",
+        is_active=False,
+    )
+    db_session.add(inactive_col)
+    db_session.flush()
+    prod.collection_id = inactive_col.id
+    db_session.commit()
+
+    quote_blocked = client.post(
+        "/api/v1/orders/quote",
+        headers=origin_headers,
+        json={"items": [{"variant_id": var.id, "quantity": 1}], "shipping_city": "Sargodha", "shipping_province": "Punjab"},
+    )
+    assert quote_blocked.status_code == 400
+    assert "no longer available" in quote_blocked.json()["detail"].lower()

@@ -179,7 +179,7 @@ export function createCheckoutView(onClose) {
                   <span id="checkout-discount-amount" class="price-tabular font-medium">- PKR 0</span>
                 </div>
                 <div class="checkout-total-row">
-                  <span>Estimated Delivery (${escapeHtml(storeConfig.shippingInfo.standardTime)})</span>
+                  <span>Estimated Delivery</span>
                   <span id="checkout-shipping-label" class="checkout-free-shipping">Calculated before confirmation</span>
                 </div>
                 <div class="checkout-total-row checkout-grand-total">
@@ -199,7 +199,7 @@ export function createCheckoutView(onClose) {
 
               <div class="checkout-security-notes">
                 <span>🔒 Direct Owner Verified Fulfillment</span>
-                <span>${escapeHtml(storeConfig.shippingInfo.returnPolicy)}.</span>
+                <span>7-day easy size exchange &amp; return policy.</span>
               </div>
             </div>
           </div>
