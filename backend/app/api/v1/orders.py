@@ -142,11 +142,11 @@ def start_checkout_session(request: Request, response: Response):
     return mint_checkout_session(request, response)
 
 
-def _order_to_response(order: Order, *, newly_created: bool = False) -> OrderResponseSchema:
+def _order_to_response(order: Order, *, newly_created: bool = False, include_line_media: bool = False) -> OrderResponseSchema:
     """Serialize SQLAlchemy Order into detailed Pydantic response."""
     variant_media_by_id: dict[int, tuple[str | None, str | None]] = {}
     variant_ids = [line.variant_id for line in order.lines if line.variant_id is not None]
-    if variant_ids and (sess := object_session(order)) is not None:
+    if include_line_media and variant_ids and (sess := object_session(order)) is not None:
         from app.models.catalog import Product
         for vid, img_url, pslug in sess.execute(
             select(Variant.id, Product.image_url, Product.slug)
@@ -431,7 +431,7 @@ def access_customer_order(payload: OrderAccessExchangeRequest, request: Request,
                           response: Response, db: Session = Depends(get_db)) -> OrderResponseSchema:
     order = exchange_access_code(db, order_number=payload.order_number,
                                  code=payload.access_code, request=request, response=response)
-    return _order_to_response(order)
+    return _order_to_response(order, include_line_media=True)
 
 
 @router.get('/{order_number}/exchange-options/{line_id}')
@@ -545,4 +545,4 @@ def track_order(
     db: Session = Depends(get_db),
 ) -> OrderResponseSchema:
     order = require_order_access(db, request, order_number=order_number)
-    return _order_to_response(order)
+    return _order_to_response(order, include_line_media=True)
