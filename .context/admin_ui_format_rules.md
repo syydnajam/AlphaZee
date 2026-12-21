@@ -24,3 +24,10 @@ Every value rendered in the Admin Portal must use the shared formatters:
 - **Zero emojis** in UI chrome; use 16px SVG line icons (`stroke-width="1.75"`).
 - **Zero visible scrollbars** and `overflow-x: hidden` on root containers.
 - **4px spacing grid** (`16px` compact cards, `20px` section cards, `24px` page gutters).
+
+## 4. Desktop & Mobile Component Consistency (`admin.css`)
+- **Inputs, Selects & Search Bars:** `38px` height on desktop (`13.5px` text) and `44px` on touch devices (`16px` font size to prevent iOS Safari zoom). Search icons are `16×16` (`stroke-width="1.75"`) centered at `left: 12px`.
+- **Buttons:** `38px` desktop / `44px` mobile for primary/secondary/Add buttons; `32×32` desktop / `40×40` mobile for icon-only actions. Tactile `:active { transform: scale(0.97); }` press feedback; hover states gated behind `@media (hover: hover) and (pointer: fine)`.
+- **Filter Pills:** `32px` height, `999px` pill radius, switching to a horizontal swipe rail on `≤ 768px` instead of multi-line wrapping.
+- **Desktop Tables:** `42px` sentence-case headers, `56px` rows, `12px 16px` padding, right-aligned numeric/money columns.
+- **Mobile Cards & Modals:** Consistent 3-zone cards (`16px` padding, `12px` radius, `12px` gap) and bottom-sheet modals at `≤ 640px` with `env(safe-area-inset-bottom)` clearance.

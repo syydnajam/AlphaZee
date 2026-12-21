@@ -1261,7 +1261,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
         <div class="ord-toolbar">
           <div class="ord-search-wrapper">
-            <svg class="ord-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <svg class="ord-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <input type="text" id="ord-visible-search" class="ord-search-input" placeholder="Search order #, customer, phone..." value="${escapeHtml(ordersSearch)}" maxlength="100">
             ${ordersSearch ? '<button type="button" class="ord-search-clear" id="ord-clear-search" aria-label="Clear search">✕</button>' : ''}
           </div>
@@ -1860,7 +1860,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           <!-- 2. Search & Stock Filter Toolbar -->
           <div class="inv-toolbar">
             <div class="inv-search-wrapper">
-              <svg class="inv-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <svg class="inv-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="11" cy="11" r="8"></circle>
                 <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
               </svg>
@@ -2344,7 +2344,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
         <div class="cpn-toolbar">
           <div class="cpn-search-wrapper">
-            <svg class="cpn-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <svg class="cpn-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <input type="text" id="cpn-search-input" class="cpn-search-input" placeholder="Search voucher code, type..." value="" maxlength="100">
             <button type="button" class="cpn-search-clear" id="cpn-search-clear" style="display: none;" aria-label="Clear search">✕</button>
           </div>

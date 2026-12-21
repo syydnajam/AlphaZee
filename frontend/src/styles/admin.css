@@ -11815,3 +11815,509 @@ body.admin-body-lock {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==========================================================================
+   Canonical Admin Component Normalization & Mobile-Native Layer
+   Unifies inputs, search bars, buttons, filter pills, desktop tables,
+   mobile 3-zone cards, and bottom-sheet modals across all admin pages.
+   ========================================================================== */
+
+.admin-page,
+#admin-modal {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.admin-page button,
+#admin-modal button,
+.admin-page [role="button"],
+#admin-modal [role="button"],
+.admin-page .az-filter-pill,
+.admin-page .ord-filter-pill,
+.admin-page .sup-filter-pill,
+.admin-page .inv-filter-pill,
+.admin-page .cpn-filter-pill {
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 1. Unified Inputs, Selects & Textareas */
+.admin-page .admin-input,
+#admin-modal .admin-input,
+.admin-page .az-input,
+.admin-page .sup-detail-select,
+.admin-page .sup-inline-input,
+.admin-page .set-input,
+.admin-page .fin-input,
+.admin-page .catalog-fields input:not([type="checkbox"]):not([type="radio"]),
+.admin-page .catalog-fields select,
+.admin-page .catalog-fields textarea,
+.admin-page .ord-detail-select,
+.admin-page .cust-select {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--admin-bg-card);
+  color: var(--admin-text-primary);
+  font-size: 0.84375rem;
+  line-height: 1.4;
+  transition: border-color 150ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.admin-page textarea.admin-input,
+#admin-modal textarea.admin-input,
+.admin-page .catalog-fields textarea {
+  height: auto;
+  min-height: 84px;
+  padding: 10px 12px;
+  resize: vertical;
+}
+
+.admin-page .admin-input:focus,
+#admin-modal .admin-input:focus,
+.admin-page .az-input:focus,
+.admin-page .sup-detail-select:focus,
+.admin-page .sup-inline-input:focus,
+.admin-page .set-input:focus,
+.admin-page .fin-input:focus,
+.admin-page .catalog-fields input:not([type="checkbox"]):not([type="radio"]):focus,
+.admin-page .catalog-fields select:focus,
+.admin-page .catalog-fields textarea:focus,
+.admin-page .ord-detail-select:focus,
+.admin-page .cust-select:focus {
+  outline: none;
+  border-color: var(--admin-accent-bright);
+  box-shadow: 0 0 0 3px rgba(76, 195, 138, 0.16);
+}
+
+/* 2. Unified Search Bar + Search Icon + Clear Button */
+.admin-page .ord-search-wrapper,
+.admin-page .sup-search-wrapper,
+.admin-page .inv-search-wrapper,
+.admin-page .cust-search-wrapper,
+.admin-page .cpn-search-wrapper,
+.admin-page .exp-search-wrapper,
+.admin-page .rep-search-wrapper,
+.admin-page .az-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 220px;
+  max-width: 340px;
+  flex: 1;
+}
+
+.admin-page .ord-search-icon,
+.admin-page .sup-search-icon,
+.admin-page .inv-search-icon,
+.admin-page .cust-search-icon,
+.admin-page .cpn-search-icon,
+.admin-page .az-search-icon {
+  position: absolute;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--admin-text-muted);
+  pointer-events: none;
+  transition: color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.admin-page .ord-search-wrapper:focus-within .ord-search-icon,
+.admin-page .sup-search-wrapper:focus-within .sup-search-icon,
+.admin-page .inv-search-wrapper:focus-within .inv-search-icon,
+.admin-page .cust-search-wrapper:focus-within .cust-search-icon,
+.admin-page .az-search-wrap:focus-within .az-search-icon {
+  color: var(--admin-text-primary);
+}
+
+.admin-page .ord-search-input,
+.admin-page .sup-search-input,
+.admin-page .inv-search-input,
+.admin-page .cust-search-input,
+.admin-page .cpn-search-input,
+.admin-page .az-search-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 34px 0 38px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--admin-bg-card);
+  color: var(--admin-text-primary);
+  font-size: 0.84375rem;
+  outline: none;
+  transition: border-color 150ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.admin-page .ord-search-input:focus,
+.admin-page .sup-search-input:focus,
+.admin-page .inv-search-input:focus,
+.admin-page .cust-search-input:focus,
+.admin-page .cpn-search-input:focus,
+.admin-page .az-search-input:focus {
+  border-color: var(--admin-accent-bright);
+  box-shadow: 0 0 0 3px rgba(76, 195, 138, 0.16);
+}
+
+.admin-page .ord-search-clear,
+.admin-page .sup-search-clear,
+.admin-page .inv-search-clear,
+.admin-page .cust-search-clear,
+.admin-page .az-search-clear {
+  position: absolute;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--admin-text-muted);
+  cursor: pointer;
+}
+
+/* 3. Unified Primary / Add / Secondary / Icon-Only Buttons */
+.admin-page .sup-add-btn,
+.admin-page .btn-primary,
+#admin-modal .btn-primary,
+.admin-page .btn-secondary,
+#admin-modal .btn-secondary,
+.admin-page .ord-header-btn,
+.admin-page .cust-btn-export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms cubic-bezier(0.23, 1, 0.32, 1), color 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 110ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.admin-page .btn-sm,
+#admin-modal .btn-sm {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 0.75rem;
+}
+
+.admin-page .sup-add-btn,
+.admin-page .btn-primary,
+#admin-modal .btn-primary {
+  background: var(--admin-accent);
+  border: 1px solid rgba(76, 195, 138, 0.35);
+  color: #ffffff;
+}
+
+.admin-page .btn-secondary,
+#admin-modal .btn-secondary,
+.admin-page .ord-header-btn,
+.admin-page .cust-btn-export {
+  background: var(--admin-bg-raised);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--admin-text-primary);
+}
+
+.admin-page .ord-action-btn,
+.admin-page .sup-action-btn,
+.admin-page .set-action-btn,
+.admin-page .cpn-action-btn,
+.admin-page .rep-icon-btn,
+.admin-page .exp-icon-btn,
+.admin-page .cust-icon-btn,
+.admin-page .sup-detail-icon-btn,
+.admin-page .az-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--admin-bg-raised);
+  color: var(--admin-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms cubic-bezier(0.23, 1, 0.32, 1), color 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 110ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.admin-page .sup-add-btn:active,
+.admin-page .btn-primary:active,
+#admin-modal .btn-primary:active,
+.admin-page .btn-secondary:active,
+#admin-modal .btn-secondary:active,
+.admin-page .ord-header-btn:active,
+.admin-page .ord-action-btn:active,
+.admin-page .sup-action-btn:active,
+.admin-page .set-action-btn:active,
+.admin-page .cpn-action-btn:active,
+.admin-page .rep-icon-btn:active,
+.admin-page .exp-icon-btn:active,
+.admin-page .cust-icon-btn:active,
+.admin-page .sup-detail-icon-btn:active,
+.admin-page .az-icon-btn:active {
+  transform: scale(0.97);
+}
+
+/* 4. Unified Filter Pills */
+.admin-page .ord-filter-pill,
+.admin-page .sup-filter-pill,
+.admin-page .inv-filter-pill,
+.admin-page .cpn-filter-pill,
+.admin-page .cust-filter-pill,
+.admin-page .az-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--admin-bg-card);
+  color: var(--admin-text-secondary);
+  font-size: 0.78125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms cubic-bezier(0.23, 1, 0.32, 1), color 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 110ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.admin-page .ord-filter-pill.is-active,
+.admin-page .sup-filter-pill.is-active,
+.admin-page .inv-filter-pill.is-active,
+.admin-page .cpn-filter-pill.is-active,
+.admin-page .cust-filter-pill.is-active,
+.admin-page .az-filter-pill.is-active {
+  background: rgba(20, 92, 68, 0.26);
+  border-color: rgba(76, 195, 138, 0.45);
+  color: var(--admin-text-primary);
+}
+
+/* 5. Unified Desktop Tables */
+.admin-page .ord-table-desktop,
+.admin-page .sup-table-desktop,
+.admin-page .cust-table-desktop,
+.admin-page .inv-table-desktop,
+.admin-page .cpn-table-desktop,
+.admin-page .exp-table-desktop,
+.admin-page .rep-table-desktop,
+.admin-page .az-table-wrap {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--admin-bg-card);
+  overflow: hidden;
+}
+
+.admin-page .ord-table,
+.admin-page .sup-table,
+.admin-page .cust-table,
+.admin-page .inv-table,
+.admin-page .cpn-table,
+.admin-page .exp-table,
+.admin-page .rep-table,
+.admin-page .set-table,
+.admin-page .media-table,
+.admin-page .admin-table,
+.admin-page .az-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.admin-page .ord-table thead th,
+.admin-page .sup-table thead th,
+.admin-page .cust-table thead th,
+.admin-page .inv-table thead th,
+.admin-page .cpn-table thead th,
+.admin-page .exp-table thead th,
+.admin-page .rep-table thead th,
+.admin-page .set-table thead th,
+.admin-page .media-table thead th,
+.admin-page .admin-table thead th,
+.admin-page .az-table thead th {
+  height: 42px;
+  padding: 0 16px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--admin-text-muted);
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.admin-page .ord-table tbody td,
+.admin-page .sup-table tbody td,
+.admin-page .cust-table tbody td,
+.admin-page .inv-table tbody td,
+.admin-page .cpn-table tbody td,
+.admin-page .exp-table tbody td,
+.admin-page .rep-table tbody td,
+.admin-page .set-table tbody td,
+.admin-page .media-table tbody td,
+.admin-page .admin-table tbody td,
+.admin-page .az-table tbody td {
+  padding: 12px 16px;
+  min-height: 56px;
+  font-size: 0.84375rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  vertical-align: middle;
+}
+
+/* 6. Unified 3-Zone Mobile Cards */
+.admin-page .ord-card,
+.admin-page .sup-card,
+.admin-page .cust-card,
+.admin-page .inv-card,
+.admin-page .cpn-card,
+.admin-page .exp-card,
+.admin-page .rep-card,
+.admin-page .set-card {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--admin-bg-card);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-page .ord-card.is-clickable:active,
+.admin-page .sup-card:active,
+.admin-page .cust-card:active {
+  transform: scale(0.99);
+  background: #202023;
+}
+
+/* Gate hover effects strictly to fine hover-capable pointers (prevents sticky mobile tap hover) */
+@media (hover: hover) and (pointer: fine) {
+  .admin-page .sup-add-btn:hover,
+  .admin-page .btn-primary:hover,
+  #admin-modal .btn-primary:hover {
+    background: #187053;
+  }
+
+  .admin-page .btn-secondary:hover,
+  #admin-modal .btn-secondary:hover,
+  .admin-page .ord-header-btn:hover,
+  .admin-page .cust-btn-export:hover,
+  .admin-page .ord-action-btn:hover,
+  .admin-page .sup-action-btn:hover,
+  .admin-page .set-action-btn:hover,
+  .admin-page .cpn-action-btn:hover,
+  .admin-page .rep-icon-btn:hover,
+  .admin-page .exp-icon-btn:hover,
+  .admin-page .cust-icon-btn:hover,
+  .admin-page .sup-detail-icon-btn:hover,
+  .admin-page .az-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--admin-text-primary);
+  }
+
+  .admin-page .ord-table tbody tr.ord-row-clickable:hover,
+  .admin-page .sup-table tbody tr.sup-row-clickable:hover,
+  .admin-page .cust-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.035);
+  }
+}
+
+/* 7. Coarse Pointer (Touch / Phone) Ergonomics */
+@media (pointer: coarse) {
+  .admin-page input:not([type="checkbox"]):not([type="radio"]),
+  .admin-page select,
+  .admin-page textarea,
+  #admin-modal input:not([type="checkbox"]):not([type="radio"]),
+  #admin-modal select,
+  #admin-modal textarea {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+
+  .admin-page .sup-add-btn,
+  .admin-page .btn-primary,
+  .admin-page .btn-secondary,
+  .admin-page .ord-header-btn,
+  .admin-page .cust-btn-export {
+    min-height: 44px;
+  }
+
+  .admin-page .ord-action-btn,
+  .admin-page .sup-action-btn,
+  .admin-page .set-action-btn,
+  .admin-page .cpn-action-btn,
+  .admin-page .rep-icon-btn,
+  .admin-page .exp-icon-btn,
+  .admin-page .cust-icon-btn,
+  .admin-page .sup-detail-icon-btn,
+  .admin-page .az-icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* 8. Mobile Horizontal Swipe Filter Rail & Bottom-Sheet Modals */
+@media (max-width: 768px) {
+  .admin-page .ord-filter-group,
+  .admin-page .sup-filter-group,
+  .admin-page .inv-filter-group,
+  .admin-page .cpn-filter-group,
+  .admin-page .cust-filter-group,
+  .admin-page .az-filter-pills {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none !important;
+    width: 100%;
+    padding-bottom: 2px;
+  }
+
+  .admin-page .ord-search-wrapper,
+  .admin-page .sup-search-wrapper,
+  .admin-page .inv-search-wrapper,
+  .admin-page .cust-search-wrapper,
+  .admin-page .cpn-search-wrapper,
+  .admin-page .az-search-wrap {
+    max-width: none;
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .admin-page .admin-content,
+  #admin-modal .admin-content {
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 640px) {
+  .admin-modal-backdrop,
+  #admin-dispatch-modal,
+  #admin-remittance-modal,
+  #admin-supplier-modal,
+  #admin-coupon-modal,
+  #admin-rto-modal {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .admin-modal-backdrop > div,
+  #admin-dispatch-modal > div,
+  #admin-remittance-modal > div,
+  #admin-supplier-modal > div,
+  #admin-coupon-modal > div,
+  #admin-rto-modal > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 90dvh !important;
+    border-radius: 16px 16px 0 0 !important;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom)) !important;
+  }
+}
