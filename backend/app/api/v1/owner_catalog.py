@@ -6,7 +6,7 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
-from app.dependencies.auth import require_owner_session
+from app.dependencies.auth import OwnerPrincipal, require_owner_session
 from app.models.catalog import Product, Collection, Variant
 from app.models.inventory import SupplierVariant
 from app.schemas.owner_catalog import ProductCreate, ProductUpdate, VersionCommand, CollectionCreate, CollectionUpdate, CollectionReorder
@@ -82,8 +82,12 @@ def list_products(db: Session = Depends(get_db), search: str = Query(default='',
 
 
 @router.post('/products', status_code=201)
-def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
-    return persist(db, lambda: service.create_product(db, payload), service.product_response)
+def create_product(
+    payload: ProductCreate,
+    db: Session = Depends(get_db),
+    principal: OwnerPrincipal = Depends(require_owner_session),
+):
+    return persist(db, lambda: service.create_product(db, payload, actor_user_id=principal.owner.user_id), service.product_response)
 
 
 @router.get('/products/{product_id}')
@@ -94,8 +98,13 @@ def product_detail(product_id: str, db: Session = Depends(get_db)):
 
 
 @router.post('/products/{product_id}')
-def update_product(product_id: str, payload: ProductUpdate, db: Session = Depends(get_db)):
-    return persist(db, lambda: service.edit_product(db, product_id, payload), service.product_response)
+def update_product(
+    product_id: str,
+    payload: ProductUpdate,
+    db: Session = Depends(get_db),
+    principal: OwnerPrincipal = Depends(require_owner_session),
+):
+    return persist(db, lambda: service.edit_product(db, product_id, payload, actor_user_id=principal.owner.user_id), service.product_response)
 
 
 @router.post('/products/{product_id}/{action}')

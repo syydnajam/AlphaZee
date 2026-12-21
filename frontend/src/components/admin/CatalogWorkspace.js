@@ -90,17 +90,26 @@ export function collectVariant(row) {
   if (is_active && price_minor === null) throw new Error('Enter a price before activating this variant.');
   const stockInput = row.querySelector('[name="initial_stock"]');
   const rawStock = (stockInput && stockInput.value !== undefined) ? String(stockInput.value).trim() : '';
+  const isExistingVariant = Boolean(row.dataset.variantId);
+  const originalStock = stockInput?.dataset?.originalStock ?? '';
+  const invVersionRaw = stockInput?.dataset?.inventoryVersion ?? '';
+  const stockChanged = !isExistingVariant || (!stockInput?.readOnly && rawStock !== originalStock);
   let initial_stock = undefined;
-  if (rawStock !== '') {
+  let expected_inventory_version = undefined;
+  if (rawStock !== '' && stockChanged) {
     const parsed = Number(rawStock);
     if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error('Variant stock must be a non-negative whole integer.');
     initial_stock = parsed;
+    if (isExistingVariant && invVersionRaw !== '' && Number.isSafeInteger(Number(invVersionRaw))) {
+      expected_inventory_version = Number(invVersionRaw);
+    }
   }
   return { ...(row.dataset.variantId ? { id: Number(row.dataset.variantId) } : {}), sku,
     size: value('size') || null, color: color || null, price_minor,
     ...(costInput ? { cost_price_minor } : {}),
     is_active, availability: value('availability'),
-    ...(initial_stock !== undefined ? { initial_stock } : {}) };
+    ...(initial_stock !== undefined ? { initial_stock } : {}),
+    ...(expected_inventory_version !== undefined ? { expected_inventory_version } : {}) };
 }
 
 export function mountCatalogSection(section, container, context) {
@@ -662,10 +671,13 @@ export function mountCatalogSection(section, container, context) {
     const stock = v.stock_on_hand !== undefined ? v.stock_on_hand : '';
     const held = v.held_reservations || 0;
     const avail = v.available_to_sell !== undefined ? v.available_to_sell : stock;
+    const invVer = v.inventory_version ?? '';
+    const isVendorManagedExisting = Boolean(v.id) && currentProduct?.stock_management_source === 'vendor_managed';
+    const holdWarning = v.has_open_shortage ? ' · <strong style="color:#F87171;">Open Shortage</strong>' : (v.ownership_review_required ? ' · <strong style="color:#FBBF24;">Ownership Review</strong>' : '');
     return `<fieldset class="catalog-variant variant-size-card" ${v.id ? `data-variant-id="${v.id}"` : ''} data-size="${esc(size)}">
       <legend class="variant-size-legend">
         Size: <strong>${esc(size || 'Standard')}</strong>${v.id ? ` · Variant #${v.id}` : ' · new'}
-        ${v.id ? `<span class="variant-stock-summary-tag" style="margin-left: 10px; font-size: 0.75rem; color: rgba(255, 255, 255, 0.6); font-weight: normal;">(Stock: <strong style="color: #FFFFFF;">${stock || 0}</strong> | Held: ${held} | Avail: <strong style="color: ${avail > 0 ? '#4ADE80' : '#F87171'};">${avail || 0}</strong>)</span>` : ''}
+        ${v.id ? `<span class="variant-stock-summary-tag" style="margin-left: 10px; font-size: 0.75rem; color: rgba(255, 255, 255, 0.6); font-weight: normal;">(Stock: <strong style="color: #FFFFFF;">${stock || 0}</strong> | Held: ${held} | Avail: <strong style="color: ${avail > 0 ? '#4ADE80' : '#F87171'};">${avail || 0}</strong>${holdWarning})</span>` : ''}
       </legend>
       <input type="hidden" name="color" value="${esc(colorName || v.color || '')}">
       <input type="hidden" name="size" value="${esc(size)}">
@@ -674,7 +686,7 @@ export function mountCatalogSection(section, container, context) {
         ${field('price', 'Retail price PKR', price, { max: 20 })}
         ${field('cost_price', 'Wholesale cost PKR', costPrice, { max: 20 })}
         <label>Stock (units)
-          <input type="number" name="initial_stock" min="0" step="1" placeholder="e.g. 10" value="${esc(String(stock !== '' ? stock : ''))}">
+          <input type="number" name="initial_stock" min="0" step="1" placeholder="e.g. 10" value="${esc(String(stock !== '' ? stock : ''))}" data-original-stock="${esc(String(stock !== '' ? stock : ''))}" data-inventory-version="${esc(String(invVer))}" ${isVendorManagedExisting ? 'readonly title="Vendor-managed stock is updated in Vendor Portal or the Stock panel below"' : ''}>
         </label>
         <label>Availability
           <select name="availability">${options([['available', 'Available'], ['unavailable', 'Unavailable'], ['unknown', 'Unknown']], v.availability || 'available')}</select>
@@ -897,18 +909,36 @@ export function mountCatalogSection(section, container, context) {
         return;
       }
       const val = parseInt(stockVal, 10);
+      let updatedCount = 0;
       variantsList.querySelectorAll('.catalog-variant input[name="initial_stock"]').forEach(inp => {
+        if (inp.readOnly) return;
         inp.value = val;
+        updatedCount++;
       });
-      markDirty();
-      status(`Applied stock (${val} units) to all sizes in this color.`);
+      if (updatedCount > 0) {
+        markDirty();
+        status(`Applied stock (${val} units) to ${updatedCount} editable size(s) in this color.`);
+      } else {
+        status('Vendor-managed stock is updated in Vendor Portal or the Stock panel below.', true);
+      }
     });
 
     const removeColorBtn = card.querySelector('.btn-remove-color-group');
     removeColorBtn?.addEventListener('click', () => {
       const savedVariants = card.querySelectorAll('.catalog-variant[data-variant-id]');
       if (savedVariants.length > 0) {
-        if (!window.confirm('This color has variants already saved in the catalog. Removing it will delete these variants when saved. Continue?')) return;
+        if (!window.confirm('This color has saved variants in the catalog. Deactivate all sizes in this color so shoppers cannot purchase them?')) return;
+        savedVariants.forEach(row => {
+          const activeCb = row.querySelector('[name="variant_active"]');
+          if (activeCb) activeCb.checked = false;
+          const availSel = row.querySelector('[name="availability"]');
+          if (availSel) availSel.value = 'unavailable';
+        });
+        card.querySelectorAll('.catalog-variant:not([data-variant-id])').forEach(row => row.remove());
+        card.style.opacity = '0.55';
+        markDirty();
+        status('Marked saved color variants inactive & unavailable. Click Save Product to apply.');
+        return;
       }
       card.remove();
       markDirty();

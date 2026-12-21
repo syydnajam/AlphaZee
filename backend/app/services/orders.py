@@ -296,6 +296,7 @@ def place_order(db: Session, order_data: CreateOrderDTO) -> Order:
         province=order_data.shipping_province,
         postal_code=order_data.shipping_postal_code,
         placed_at=placed_at,
+        utm_source=order_data.utm_source,
     )
     order = Order(
         order_number=generate_order_number(),

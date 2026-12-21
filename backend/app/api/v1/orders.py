@@ -9,10 +9,13 @@ Handles:
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.orders import OrderItemRequest
 import uuid
+
+logger = logging.getLogger("alphazee.orders.api")
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from starlette.concurrency import run_in_threadpool
@@ -75,6 +78,8 @@ class CheckoutQuoteRequest(BaseModel):
 
 @router.post('/quote', dependencies=[Depends(require_checkout_enabled), Depends(require_trusted_origin)])
 def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db)):
+    from app.models.inventory import SupplierVariant
+    from app.queries.reservations import get_inventory_metrics_bulk
     from app.services.shipping import quote_shipping
     from app.services.promotions import validate_coupon
     quantities = {}
@@ -86,10 +91,22 @@ def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db))
             v.id: v
             for v in db.scalars(select(Variant).where(Variant.id.in_(quantities.keys())))
         }
+        sv_by_variant = {
+            sv.variant_id: sv
+            for sv in db.scalars(
+                select(SupplierVariant)
+                .where(SupplierVariant.variant_id.in_(quantities.keys()), SupplierVariant.active.is_(True))
+            )
+        }
+        metrics_by_sv = get_inventory_metrics_bulk(db, list(sv_by_variant.values()))
         for variant_id, quantity in quantities.items():
             variant = variants_by_id.get(variant_id)
             if not variant or not variant.is_active or variant.price_minor is None:
                 raise ValueError('A cart item is unavailable. Refresh your cart.')
+            sv = sv_by_variant.get(variant_id)
+            metric = metrics_by_sv.get(sv.id) if sv else None
+            if sv is None or sv.supplier.status != 'active' or sv.supplier_cost_minor is None or metric is None or metric.available < quantity:
+                raise ValueError('An item in your cart does not have enough stock available. Refresh your cart.')
             subtotal += variant.price_minor * quantity
         fee, rule = quote_shipping(db, subtotal, payload.shipping_city.strip(), payload.shipping_province.strip())
         discount = validate_coupon(db, code=payload.coupon_code, subtotal_minor=subtotal,
@@ -286,9 +303,13 @@ def create_customer_order(
     except InsufficientStockError as err:
         db.rollback()
         cache.increment_funnel_counter("checkout_validation_failed")
+        logger.warning("Checkout insufficient_stock: %s", err)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={'code': 'insufficient_stock', 'message': f'Unable to place order: {err}'},
+            detail={
+                'code': 'insufficient_stock',
+                'message': 'Unable to place order: Insufficient stock for one or more items in your cart. Please review your cart and try again.',
+            },
         ) from err
     except ValueError as err:
         db.rollback()

@@ -91,35 +91,48 @@ def product_response(product):
     sess = object_session(product)
     stock_by_variant = {}
     if sess and product.variants:
-        from app.models.inventory import SupplierVariant, InventoryBalance, StockReservation
-        from app.queries.stock_rules import holding_predicate
-        from sqlalchemy import select, func
+        from app.models.inventory import InventoryBalance, SupplierVariant
+        from app.models.vendor_portal import VendorStockShortage
+        from app.queries.reservations import get_inventory_metrics_bulk
+        from sqlalchemy import select
         vids = [v.id for v in product.variants if v.id]
         if vids:
-            sv_rows = sess.execute(
-                select(SupplierVariant.variant_id, SupplierVariant.id, InventoryBalance.on_hand, InventoryBalance.version, SupplierVariant.supplier_cost_minor)
-                .outerjoin(InventoryBalance, InventoryBalance.supplier_variant_id == SupplierVariant.id)
+            sv_rows = sess.scalars(
+                select(SupplierVariant)
                 .where(SupplierVariant.variant_id.in_(vids), SupplierVariant.active.is_(True))
             ).all()
-            sv_ids = [r[1] for r in sv_rows if r[1]]
-            held_by_sv = {}
-            if sv_ids:
-                held_res = sess.execute(
-                    select(StockReservation.supplier_variant_id, func.sum(StockReservation.quantity))
-                    .where(StockReservation.supplier_variant_id.in_(sv_ids), holding_predicate())
-                    .group_by(StockReservation.supplier_variant_id)
+            metrics_by_sv = get_inventory_metrics_bulk(sess, sv_rows)
+            sv_ids = [sv.id for sv in sv_rows]
+            balances = (
+                {
+                    b.supplier_variant_id: b
+                    for b in sess.scalars(
+                        select(InventoryBalance).where(InventoryBalance.supplier_variant_id.in_(sv_ids))
+                    )
+                }
+                if sv_ids
+                else {}
+            )
+            open_shortages = set(
+                sess.execute(
+                    select(VendorStockShortage.vendor_id, VendorStockShortage.variant_id).where(
+                        VendorStockShortage.status == 'open',
+                        VendorStockShortage.variant_id.in_(vids),
+                    )
                 ).all()
-                held_by_sv = {row[0]: (row[1] or 0) for row in held_res}
-            for vid, sv_id, on_hand, ver, cost_minor in sv_rows:
-                physical = on_hand or 0
-                held = held_by_sv.get(sv_id, 0)
-                stock_by_variant[vid] = {
-                    'stock_on_hand': physical,
-                    'held_reservations': held,
-                    'available_to_sell': max(0, physical - held),
-                    'supplier_variant_id': str(sv_id) if sv_id else None,
-                    'inventory_version': ver,
-                    'cost_price_minor': cost_minor,
+            )
+            for sv in sv_rows:
+                metric = metrics_by_sv.get(sv.id)
+                bal = balances.get(sv.id)
+                stock_by_variant[sv.variant_id] = {
+                    'stock_on_hand': metric.physical if metric else 0,
+                    'held_reservations': metric.held if metric else 0,
+                    'available_to_sell': metric.available if metric else 0,
+                    'supplier_variant_id': str(sv.id),
+                    'inventory_version': bal.version if bal is not None else 0,
+                    'cost_price_minor': sv.supplier_cost_minor,
+                    'has_open_shortage': (sv.supplier_id, sv.variant_id) in open_shortages,
+                    'ownership_review_required': bool(bal and bal.ownership_review_required),
                 }
 
     return {field: getattr(product, field) for field in (
@@ -146,6 +159,8 @@ def product_response(product):
             'available_to_sell': stock_by_variant.get(v.id, {}).get('available_to_sell', 0),
             'supplier_variant_id': stock_by_variant.get(v.id, {}).get('supplier_variant_id'),
             'inventory_version': stock_by_variant.get(v.id, {}).get('inventory_version'),
+            'has_open_shortage': stock_by_variant.get(v.id, {}).get('has_open_shortage', False),
+            'ownership_review_required': stock_by_variant.get(v.id, {}).get('ownership_review_required', False),
         } for v in sorted(product.variants, key=lambda v: v.id)],
     }
 
@@ -155,7 +170,7 @@ def collection_response(collection):
             ('id', 'name', 'slug', 'description', 'display_order', 'is_active', 'edit_version', 'image_url', 'image_media_id', 'hover_image_url', 'hover_image_media_id', 'focal_x', 'focal_y', 'zoom_scale', 'hover_focal_x', 'hover_focal_y', 'hover_zoom_scale')}
 
 
-def apply_product(db: Session, product, data):
+def apply_product(db: Session, product, data, *, actor_user_id: uuid.UUID | None = None):
     existing_gaps = {item['field'] for item in publication_requirements(product)} if product.status == 'published' else set()
     data = dict(data)
     variants = data.pop('variants', None)
@@ -259,12 +274,13 @@ def apply_product(db: Session, product, data):
     for key, value in data.items(): setattr(product, key, value)
     seen_ids = set()
     initial_stock_by_variant = {}
+    expected_inv_version_by_variant = {}
     cost_price_by_variant = {}
     for item in variants or []:
         fields = item.model_dump(exclude_unset=True) if hasattr(item, 'model_dump') else dict(item)
         identifier = fields.pop('id', None)
         initial_stock = fields.pop('initial_stock', None)
-        cost_price_minor = fields.pop('cost_price_minor', None)
+        expected_inv_version = fields.pop('expected_inventory_version', None)
         if identifier is None:
             if not fields.get('sku'): raise CatalogError('invalid_variant', 'New variants require a SKU')
             variant = Variant(product_id=product.id, is_active=False, availability=AvailabilityStatus.UNKNOWN)
@@ -276,6 +292,9 @@ def apply_product(db: Session, product, data):
             if variant is None: raise CatalogError('invalid_variant', 'Variant does not belong to this product')
         if initial_stock is not None:
             initial_stock_by_variant[variant] = initial_stock
+            if expected_inv_version is not None:
+                expected_inv_version_by_variant[variant] = expected_inv_version
+        cost_price_minor = fields.pop('cost_price_minor', None)
         if cost_price_minor is not None:
             cost_price_by_variant[variant] = cost_price_minor
         for key, value in fields.items():
@@ -297,7 +316,9 @@ def apply_product(db: Session, product, data):
 
     if target_supplier_id:
         db.flush()
+        from app.queries.inventory import StaleInventoryError, adjust_inventory
         default_cost = 0 if product.stock_management_source != 'vendor_managed' else None
+        pending_stock_updates = []
         for v in product.variants:
             if not v.id:
                 continue
@@ -351,28 +372,61 @@ def apply_product(db: Session, product, data):
                     active_sv.supplier_cost_minor = desired_cost
                     db.flush()
 
-            # If an explicit initial / updated stock count was provided
             desired_stock = initial_stock_by_variant.get(v)
             if desired_stock is not None and active_sv:
-                balance = db.scalar(select(InventoryBalance).where(InventoryBalance.supplier_variant_id == active_sv.id).with_for_update())
+                pending_stock_updates.append((
+                    active_sv.id,
+                    v,
+                    desired_stock,
+                    expected_inv_version_by_variant.get(v),
+                ))
+
+        if pending_stock_updates:
+            pending_stock_updates.sort(key=lambda item: item[0])
+            locked_balances = {
+                b.supplier_variant_id: b
+                for b in db.scalars(
+                    select(InventoryBalance)
+                    .where(InventoryBalance.supplier_variant_id.in_([sv_id for sv_id, _, _, _ in pending_stock_updates]))
+                    .order_by(InventoryBalance.supplier_variant_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            }
+            for sv_id, v, desired_stock, expected_inv_ver in pending_stock_updates:
+                balance = locked_balances.get(sv_id)
                 if balance is None:
-                    balance = InventoryBalance(supplier_variant_id=active_sv.id, on_hand=0)
+                    balance = InventoryBalance(supplier_variant_id=sv_id, on_hand=0)
                     db.add(balance)
                     db.flush()
+                if balance.ownership_review_required:
+                    raise CatalogError(
+                        'ownership_review_required',
+                        'Review historical returned-stock ownership before changing physical stock.',
+                        409,
+                    )
+                if expected_inv_ver is not None and balance.version != expected_inv_ver:
+                    raise CatalogError(
+                        'edit_conflict',
+                        'Inventory changed concurrently while editing this product. Reload and review the latest stock.',
+                        409,
+                    )
                 if balance.on_hand != desired_stock:
-                    old_on_hand = balance.on_hand
-                    balance.on_hand = desired_stock
-                    balance.version = (balance.version or 0) + 1
-                    balance.last_counted_at = datetime.now(timezone.utc)
-                    db.add(StockEvent(
-                        supplier_variant_id=active_sv.id,
-                        actor_user_id=None,
-                        previous_on_hand=old_on_hand,
-                        new_on_hand=desired_stock,
-                        delta=desired_stock - old_on_hand,
-                        reason='manual_count',
-                        notes='Product catalog stock update',
-                    ))
+                    try:
+                        adjust_inventory(
+                            db,
+                            supplier_variant_id=sv_id,
+                            actor_user_id=actor_user_id,
+                            new_on_hand=desired_stock,
+                            reason='manual_count',
+                            expected_version=expected_inv_ver if expected_inv_ver is not None else balance.version,
+                            notes='Product catalog stock update',
+                            last_counted_at=datetime.now(timezone.utc),
+                        )
+                    except StaleInventoryError as err:
+                        raise CatalogError('edit_conflict', str(err), 409) from err
+                    except ValueError as err:
+                        raise CatalogError('invalid_inventory', str(err), 422) from err
                 if desired_stock > 0 and v.availability == AvailabilityStatus.UNKNOWN and v.price_minor is not None:
                     v.availability = AvailabilityStatus.AVAILABLE
     else:
@@ -396,24 +450,26 @@ def apply_product(db: Session, product, data):
     db.flush()
 
 
-def create_product(db, command):
+def create_product(db, command, *, actor_user_id: uuid.UUID | None = None):
     product = Product(id='prod-' + uuid.uuid4().hex, status='draft', is_active=False,
                       legacy_media=False, edit_version=1)
     db.add(product)
     with db.no_autoflush:
         apply_product(db, product, command.model_dump(exclude_unset=True, exclude={'variants'}) |
-                      ({'variants': command.variants} if command.variants is not None else {}))
+                      ({'variants': command.variants} if command.variants is not None else {}),
+                      actor_user_id=actor_user_id)
     return product
 
 
-def edit_product(db, identifier, command):
+def edit_product(db, identifier, command, *, actor_user_id: uuid.UUID | None = None):
     from app.services.media import reference_lock
     reference_lock(db)
     product = locked(db, Product, identifier, command.expected_version)
     if product.status == 'archived': raise CatalogError('archived_read_only', 'Restore this product to draft before editing', 409)
     with db.no_autoflush:
         apply_product(db, product, command.model_dump(exclude_unset=True, exclude={'variants', 'media'}) |
-                      ({'variants': command.variants} if command.variants is not None else {}))
+                      ({'variants': command.variants} if command.variants is not None else {}),
+                      actor_user_id=actor_user_id)
     if command.media is not None:
         from app.services.media import replace_product_media
         from app.schemas.media import ProductMediaCommand

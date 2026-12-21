@@ -4,6 +4,23 @@
 
 const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 const STORAGE_KEY = 'alphazee_utm_params';
+const MAX_UTM_LEN = 100;
+
+function truncateUtm(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, MAX_UTM_LEN) : null;
+}
+
+function inferClickIdSource(params) {
+  const ref = (typeof document !== 'undefined' ? document.referrer : '').toLowerCase();
+  if (params.get('fbclid')) {
+    return ref.includes('instagram.com') ? 'instagram' : 'facebook';
+  }
+  if (params.get('ttclid')) return 'tiktok';
+  if (params.get('gclid')) return 'google';
+  return null;
+}
 
 /**
  * Capture UTM parameters from the current URL and store in sessionStorage.
@@ -17,9 +34,18 @@ export function captureLandingUtmParams() {
     let hasUtm = false;
 
     for (const key of UTM_KEYS) {
-      const val = params.get(key);
+      const val = truncateUtm(params.get(key));
       if (val) {
-        captured[key] = val.trim();
+        captured[key] = val;
+        hasUtm = true;
+      }
+    }
+
+    if (!captured.utm_source) {
+      const inferred = inferClickIdSource(params);
+      if (inferred) {
+        captured.utm_source = inferred;
+        if (!captured.utm_medium) captured.utm_medium = 'paid_social';
         hasUtm = true;
       }
     }
@@ -48,9 +74,9 @@ export function getStoredUtmParams() {
     }
     const parsed = JSON.parse(raw);
     return {
-      utm_source: parsed.utm_source || null,
-      utm_medium: parsed.utm_medium || null,
-      utm_campaign: parsed.utm_campaign || null,
+      utm_source: truncateUtm(parsed.utm_source),
+      utm_medium: truncateUtm(parsed.utm_medium),
+      utm_campaign: truncateUtm(parsed.utm_campaign),
     };
   } catch {
     return { utm_source: null, utm_medium: null, utm_campaign: null };

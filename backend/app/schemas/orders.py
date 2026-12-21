@@ -53,6 +53,14 @@ class OrderCreateRequest(BaseModel):
     idempotency_key: Optional[str] = Field(default=None, max_length=64, description="Must match Idempotency-Key header if supplied")
     items: list[OrderItemRequest] = Field(min_length=1, description="Cart items to purchase")
 
+    @field_validator("utm_source", "utm_medium", "utm_campaign", mode="before")
+    @classmethod
+    def truncate_utm(cls, v: Any) -> Any:
+        if not isinstance(v, str):
+            return v
+        cleaned = v.strip()
+        return cleaned[:100] if cleaned else None
+
     @field_validator("customer_phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:

@@ -241,13 +241,21 @@ _CATALOG_TABLES = frozenset({
 })
 _ADMIN_MEDIA_TABLES = frozenset({"media_assets", "product_media", "hero_slides"})
 _ADMIN_COLLECTION_TABLES = frozenset({"collections", "product_collections"})
-_ADMIN_SUPPLIER_TABLES = frozenset({"suppliers", "supplier_variants", "inventory_balances", "vendor_users"})
+_ADMIN_SUPPLIER_TABLES = frozenset({
+    "suppliers",
+    "supplier_variants",
+    "inventory_balances",
+    "vendor_users",
+    "stock_events",
+    "stock_reservations",
+})
 _ADMIN_HERO_TABLES = frozenset({"hero_slides", "media_assets", "products", "collections"})
 _STOCK_TABLES = frozenset({
     "variants",
     "supplier_variants",
     "inventory_balances",
     "stock_reservations",
+    "stock_events",
     "suppliers",
     "vendor_stock_shortages",
 })
@@ -260,6 +268,7 @@ _OVERVIEW_TABLES = frozenset({
     "courier_settlement_entries",
     "inventory_balances",
     "stock_reservations",
+    "stock_events",
     "supplier_variants",
     "business_expenses",
 })

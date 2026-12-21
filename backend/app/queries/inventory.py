@@ -157,6 +157,19 @@ def adjust_inventory(
             f"Inventory version conflict for {supplier_variant_id}. Expected version {expected_version}."
         )
 
+    # Keep the locked ORM instance in sync with the Core UPDATE and mark Redis caches dirty.
+    current_balance.on_hand = new_on_hand
+    current_balance.version = expected_version + 1
+    if last_counted_at is not None:
+        current_balance.last_counted_at = last_counted_at
+
+    from app.services import cache
+    cache.mark_epoch_dirty(db, "stock", "adm_sup")
+    try:
+        cache.mark_key_delete_after_commit(db, cache.admin_overview_key(cache.db_scope(db)))
+    except Exception:
+        pass
+
     # 3. Insert immutable audit event in the same transaction
     delta = new_on_hand - previous_on_hand
     event = StockEvent(

@@ -56,16 +56,24 @@ ALLOWED_ORDER_STATUSES = {
 }
 
 
+_BIDI_AND_FORMAT_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\s\-\(\)\.]")
+
+
 def normalize_pakistan_phone(phone_input: str) -> str:
     """
     Validate and normalize a Pakistani mobile phone number to canonical 03XXXXXXXXX format.
-    Accepts: '03001234567', '+923001234567', '0300-1234567', '0300 1234567', '923001234567'.
+    Accepts: '03001234567', '+923001234567', '00923001234567', '923001234567', '3001234567',
+    with spaces, hyphens, parentheses, dots, or invisible Unicode bidi marks.
     """
-    cleaned = re.sub(r"[\s\-\(\)]", "", phone_input.strip())
+    cleaned = _BIDI_AND_FORMAT_RE.sub("", phone_input or "")
     if cleaned.startswith("+92"):
         cleaned = "0" + cleaned[3:]
+    elif cleaned.startswith("0092"):
+        cleaned = "0" + cleaned[4:]
     elif cleaned.startswith("92") and len(cleaned) == 12:
         cleaned = "0" + cleaned[2:]
+    elif cleaned.startswith("3") and len(cleaned) == 10:
+        cleaned = "0" + cleaned
 
     if not re.match(r"^03\d{9}$", cleaned):
         raise ValueError(

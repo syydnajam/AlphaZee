@@ -71,10 +71,16 @@ def _public_json_http_response(
     *,
     max_age: int = 15,
     stale_while_revalidate: int = 60,
+    must_revalidate: bool = False,
 ) -> Response:
     etag = f'"{hashlib.sha256(raw).hexdigest()[:20]}"'
+    cache_control = (
+        f"public, max-age={max_age}, must-revalidate"
+        if must_revalidate
+        else f"public, max-age={max_age}, stale-while-revalidate={stale_while_revalidate}"
+    )
     headers = {
-        "Cache-Control": f"public, max-age={max_age}, stale-while-revalidate={stale_while_revalidate}",
+        "Cache-Control": cache_control,
         "ETag": etag,
     }
     if etag_matches(request.headers.get("if-none-match"), etag):
@@ -90,6 +96,9 @@ def _cached_public_json(
     ttl_seconds: int,
     compute_fn: Callable[[], object],
     dump_fn: Callable[[object], bytes],
+    max_age: int = 15,
+    stale_while_revalidate: int = 60,
+    must_revalidate: bool = False,
 ):
     if cache.cache_enabled():
         scope = cache.db_scope(db)
@@ -101,7 +110,13 @@ def _cached_public_json(
             cache.set_bytes(key, raw, ttl_seconds)
     else:
         raw = dump_fn(compute_fn())
-    return _public_json_http_response(request, raw)
+    return _public_json_http_response(
+        request,
+        raw,
+        max_age=max_age,
+        stale_while_revalidate=stale_while_revalidate,
+        must_revalidate=must_revalidate,
+    )
 
 
 def purchase_state(product, availability):
@@ -335,6 +350,10 @@ def list_hero_products(request: Request, db: Session = Depends(get_db)):
     def compute() -> list[HeroProductSchema]:
         slides = get_active_hero_slides(db)
         if slides:
+            slide_products = [s.product for s in slides if s.product is not None]
+            slide_availability = public_availability(
+                db, [v for p in slide_products for v in p.variants if v.is_active]
+            )
             result = []
             for s in slides:
                 p = s.product
@@ -361,7 +380,7 @@ def list_hero_products(request: Request, db: Session = Depends(get_db)):
                     hero_video_url=v_url or p_urls.get('hero_video_url'),
                     min_price=CurrencyAmount.from_minor(min_minor) if min_minor is not None else None,
                     image_alt=primary_alt(p) if p else (s.title or ''),
-                    availability='available' if p else 'unknown',
+                    availability=purchase_state(p, slide_availability) if p else 'unknown',
                 ))
             return result
 
@@ -472,4 +491,6 @@ def get_product(slug: str, request: Request, db: Session = Depends(get_db)):
         ttl_seconds=_PRODUCT_DETAIL_CACHE_TTL,
         compute_fn=compute,
         dump_fn=lambda m: m.model_dump_json().encode("utf-8"),
+        max_age=0,
+        must_revalidate=True,
     )

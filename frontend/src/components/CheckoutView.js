@@ -188,6 +188,8 @@ export function createCheckoutView(onClose) {
                 </div>
               </div>
 
+              <div id="checkout-quote-banner" role="status" aria-live="polite" style="display: none; padding: 10px 12px; margin-bottom: 12px; border-radius: 6px; background: rgba(15, 23, 42, 0.06); border: 1px solid rgba(15, 23, 42, 0.14); color: var(--color-text, #111827); font-size: 0.85rem; line-height: 1.4;"></div>
+
               <button 
                 type="submit" 
                 class="btn btn-primary btn-place-order" 
@@ -594,11 +596,12 @@ export function createCheckoutView(onClose) {
       clearFieldError(nameInput, '#error-customer-name');
     }
 
-    // Validate phone: Pakistan pattern
-    const pkPhoneRegex = /^((\+92)|(0092)|(92)|(0))?3[0-9]{2}[-\s]?[0-9]{7}$/;
+    // Validate phone: Pakistan pattern (unified with backend normalizer)
+    const cleanedPhone = customerPhone.replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\s\-\(\)\.]/g, '');
+    const pkPhoneRegex = /^((\+92)|(0092)|(92)|(0))?3\d{9}$/;
     if (!customerPhone) {
       setFieldError(phoneInput, '#error-customer-phone', 'Please enter your mobile number.');
-    } else if (!pkPhoneRegex.test(customerPhone.replace(/\s+/g, ''))) {
+    } else if (!pkPhoneRegex.test(cleanedPhone)) {
       setFieldError(phoneInput, '#error-customer-phone', 'Please enter a valid Pakistan phone (e.g. 0300-1234567).');
     } else {
       clearFieldError(phoneInput, '#error-customer-phone');
@@ -663,6 +666,8 @@ export function createCheckoutView(onClose) {
       items: itemsPayload,
     };
 
+    const quoteBanner = modal.querySelector('#checkout-quote-banner');
+    if (quoteBanner) quoteBanner.style.display = 'none';
     placeBtn.disabled = true;
     placeBtn.textContent = 'Processing Order...';
 
@@ -674,10 +679,13 @@ export function createCheckoutView(onClose) {
       modal.querySelector('#checkout-subtotal').textContent = formatPkr(quote.subtotal_minor);
       if (confirmedQuote !== signature) {
         confirmedQuote = signature;
-        errorBanner.textContent = `Order total: ${formatPkr(quote.total_minor)}, including delivery ${formatPkr(quote.shipping_fee_minor)}. Review and confirm to place your order.`;
-        errorBanner.style.display = 'block';
+        const msg = `Order total: ${formatPkr(quote.total_minor)}, including delivery ${formatPkr(quote.shipping_fee_minor)}. Review and confirm to place your order.`;
+        if (quoteBanner) {
+          quoteBanner.textContent = msg;
+          quoteBanner.style.display = 'block';
+        }
         placeBtn.disabled = false;
-        placeBtn.textContent = `Confirm order ? ${formatPkr(quote.total_minor)}`;
+        placeBtn.textContent = `Confirm order · ${formatPkr(quote.total_minor)}`;
         return;
       }
       orderPayload.expected_total_minor = quote.total_minor;
@@ -688,10 +696,14 @@ export function createCheckoutView(onClose) {
       appliedCouponCartSignature = null;
       renderOrderConfirmation(order);
     } catch (err) {
+      if (quoteBanner) quoteBanner.style.display = 'none';
       placeBtn.disabled = !capabilities.getState().checkoutEnabled;
       placeBtn.textContent = 'Place Order';
       errorBanner.textContent = err.message || 'Failed to place order. Please check your details and try again.';
       errorBanner.style.display = 'block';
+      if (err?.status === 409 && (err.data?.detail?.code === 'insufficient_stock' || String(err.message || '').includes('Unable to place order:'))) {
+        cart.reconcileWithApi().catch(() => {});
+      }
       updatePendingActions();
     }
   });

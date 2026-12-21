@@ -22,6 +22,7 @@ class VariantEdit(Command):
     is_active: bool = False
     availability: Literal['available', 'unavailable', 'unknown'] = 'unknown'
     initial_stock: int | None = Field(default=None, ge=0, le=2147483647)
+    expected_inventory_version: int | None = Field(default=None, ge=0)
 
     @field_validator('sku', 'size', 'color', mode='before')
     @classmethod
