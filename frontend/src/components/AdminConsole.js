@@ -53,6 +53,13 @@ import {
   removeLegacyAdminCredentials,
 } from '../utils/api.js';
 import { escapeHtml, sanitizeMediaUrl } from '../utils/dom.js';
+import {
+  ADMIN_BATCH_SIZE,
+  createClientLoadMore,
+  dedupeAppendById,
+  renderLoadMoreBar,
+  scrollToElementTop,
+} from '../utils/adminLoadMore.js';
 import { formatPkr, parseCatalogPkr } from '../utils/money.js';
 import { mountCatalogSection } from './admin/CatalogWorkspace.js';
 import { mountStockHolds } from './admin/StockHolds.js';
@@ -1236,9 +1243,12 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     const attention = qp.get('attention') || null;
     if (qp.has('status')) ordersStatus = qp.get('status') || '';
     if (qp.has('q')) ordersSearch = qp.get('q') || '';
+    ordersPage = 1;
+    let ordersLoadingMore = false;
     const res = await fetchAdminOrders({
       orderId,
       page: ordersPage,
+      pageSize: ADMIN_BATCH_SIZE,
       status: ordersStatus,
       search: ordersSearch,
       startDate,
@@ -1246,7 +1256,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       attention,
     });
     if (view !== viewGeneration) return;
-    const orders = res.orders || [];
+    let orders = res.orders || [];
+    let ordersTotal = res.total ?? orders.length;
 
     const isCurrent = () => authenticated && view === viewGeneration;
 
@@ -1343,12 +1354,12 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       `;
     }
 
-    const rowsHtml = orders.map(o => {
+    function renderOrderRowHtml(o) {
       const isBank = o.payment_method === 'bank_transfer';
       const payLabel = `${fmtLabelText('payment_method', o.payment_method)} · ${fmtLabelText('payment_status', o.payment_status)}`;
 
       return `
-        <tr class="ord-row-clickable" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
+        <tr class="ord-row-clickable az-virtual-row" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
           <td>
             <div class="ord-id-num">${fmtCode(o.order_number, { copy: true })}</div>
             ${o.placed_at ? `<div class="ord-customer-meta" style="margin-top: 3px;">${fmtDate(o.placed_at)}</div>` : ''}
@@ -1376,14 +1387,14 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           </td>
         </tr>
       `;
-    }).join('');
+    }
 
-    const cardsHtml = orders.map(o => {
+    function renderOrderCardHtml(o) {
       const isBank = o.payment_method === 'bank_transfer';
       const payLabel = `${fmtLabelText('payment_method', o.payment_method)} · ${fmtLabelText('payment_status', o.payment_status)}`;
 
       return `
-        <div class="ord-card is-clickable" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
+        <div class="ord-card is-clickable az-virtual-card" data-order-id="${escapeHtml(o.id)}" role="button" tabindex="0" aria-label="View order ${escapeHtml(o.order_number)}">
           <div class="ord-card-top">
             <div>
               <div class="ord-id-num">${fmtCode(o.order_number)}</div>
@@ -1410,7 +1421,10 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           </div>
         </div>
       `;
-    }).join('');
+    }
+
+    const rowsHtml = orders.map(renderOrderRowHtml).join('');
+    const cardsHtml = orders.map(renderOrderCardHtml).join('');
 
     const statusList = [
       { id: '', label: 'All', dot: 'ord-dot-all' },
@@ -1476,27 +1490,17 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
                 <th style="width: 15%; text-align: right;">Actions</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="ord-table-body">
               ${rowsHtml || '<tr><td colspan="6" style="padding: 24px; text-align: center; color: rgba(255,255,255,0.4);">No orders match this view. Clear filters to see other orders.</td></tr>'}
             </tbody>
           </table>
         </div>
 
-        <div class="ord-cards-mobile">
+        <div class="ord-cards-mobile" id="ord-cards-mobile">
           ${cardsHtml || '<div style="padding: 24px; text-align: center; color: rgba(255,255,255,0.4); background: var(--admin-bg-card); border-radius: 12px;">No orders match this view. Clear filters to see other orders.</div>'}
         </div>
 
-        <div class="ord-pagination-bar">
-          <button type="button" class="btn btn-secondary" data-orders-prev ${ordersPage<=1?'disabled':''} style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; padding: 6px 12px;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-            <span>Previous</span>
-          </button>
-          <span class="ord-page-info">Page ${ordersPage} · ${res.total ?? orders.length} orders</span>
-          <button type="button" class="btn btn-secondary" data-orders-next ${ordersPage*(res.page_size || 20)>=(res.total ?? orders.length)?'disabled':''} style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; padding: 6px 12px;">
-            <span>Next</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-        </div>
+        <div id="ord-load-more-footer"></div>
 
         <div id="payment-workflow-panel" role="region" aria-live="polite"></div>
       </div>
@@ -1566,28 +1570,90 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     }
 
-    for (const [selector, delta] of [['[data-orders-prev]', -1], ['[data-orders-next]', 1]]) {
-      container.querySelectorAll(selector).forEach(btn => {
-        btn.addEventListener('click', event => {
-          if (event.currentTarget?.disabled || !isCurrent() || !canLeave()) return;
-          ordersPage += delta;
-          loadActiveTabData();
-        });
+    function updateOrdersFooter() {
+      const footer = container.querySelector('#ord-load-more-footer');
+      if (!footer) return;
+      footer.innerHTML = renderLoadMoreBar({
+        shown: orders.length,
+        total: ordersTotal,
+        batchSize: ADMIN_BATCH_SIZE,
+        loading: ordersLoadingMore,
+        noun: 'orders',
+        buttonId: 'ord-load-more-btn',
+        resetId: 'ord-collapse-btn',
+        topId: 'ord-top-btn',
       });
+      footer.querySelector('#ord-load-more-btn')?.addEventListener('click', async () => {
+        if (ordersLoadingMore || orders.length >= ordersTotal || !isCurrent() || !canLeave()) return;
+        ordersLoadingMore = true;
+        updateOrdersFooter();
+        try {
+          const nextPage = ordersPage + 1;
+          const nextRes = await fetchAdminOrders({
+            orderId,
+            page: nextPage,
+            pageSize: ADMIN_BATCH_SIZE,
+            status: ordersStatus,
+            search: ordersSearch,
+            startDate,
+            endDate,
+            attention,
+          });
+          if (!isCurrent()) return;
+          ordersPage = nextPage;
+          ordersTotal = nextRes.total ?? ordersTotal;
+          const { merged, added } = dedupeAppendById(orders, nextRes.orders || []);
+          orders = merged;
+          if (added.length) {
+            const tbody = container.querySelector('#ord-table-body');
+            if (tbody) {
+              const rowHost = document.createElement('tbody');
+              rowHost.innerHTML = added.map(renderOrderRowHtml).join('');
+              wireAzCopyButtons(rowHost);
+              wireOrderRowBindings(rowHost);
+              tbody.append(...rowHost.children);
+            }
+            const mobileHost = container.querySelector('#ord-cards-mobile');
+            if (mobileHost) {
+              const cardHost = document.createElement('div');
+              cardHost.innerHTML = added.map(renderOrderCardHtml).join('');
+              wireAzCopyButtons(cardHost);
+              wireOrderRowBindings(cardHost);
+              mobileHost.append(...cardHost.children);
+            }
+          }
+        } catch (err) {
+          showSessionMessage(err.message || 'Unable to load more orders.');
+        } finally {
+          ordersLoadingMore = false;
+          if (isCurrent()) updateOrdersFooter();
+        }
+      });
+      footer.querySelector('#ord-collapse-btn')?.addEventListener('click', () => {
+        if (!isCurrent() || !canLeave()) return;
+        ordersPage = 1;
+        loadActiveTabData();
+        scrollToElementTop(container);
+      });
+      footer.querySelector('#ord-top-btn')?.addEventListener('click', () => scrollToElementTop(container));
     }
 
-    container.querySelectorAll('.btn-recover-order-access').forEach(b => b.addEventListener('click', async () => {
+    updateOrdersFooter();
+
+    function wireOrderRowBindings(scope = container) {
+
+    scope.querySelectorAll('.btn-recover-order-access').forEach(b => b.addEventListener('click', async () => {
       if(!isCurrent() || !canLeave())return;
       mountAccessRecovery(container.querySelector('#payment-workflow-panel'),orders.find(o=>o.id===b.getAttribute('data-order-id')),{isCurrent,onIssued:()=>{dirty=false;}});
     }));
-    container.querySelectorAll('.btn-revoke-order-access').forEach(b => b.addEventListener('click', async () => {
+    scope.querySelectorAll('.btn-revoke-order-access').forEach(b => b.addEventListener('click', async () => {
       if (!confirm('Revoke all customer codes and sessions for this order?')) return;
       b.disabled = true;
       try { await revokeAdminOrderAccess(b.getAttribute('data-order-id')); alert('Order access revoked. Issue a new code after verifying the customer.'); }
       catch (error) { alert(error.message || 'Access revocation failed'); }
       finally { b.disabled = false; }
     }));
-    container.querySelectorAll('.btn-remit-order').forEach(b => b.addEventListener('click', async () => {
+    scope.querySelectorAll('.btn-remit-order').forEach(b => b.addEventListener('click', async () => {
       const shipmentId = b.getAttribute('data-shipment-id');
       await openSettlement(shipmentId,b,view);
     }));
@@ -1607,7 +1673,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     }
 
     const workflowPanel = container.querySelector('#payment-workflow-panel');
-    container.querySelectorAll('.btn-prepare-instructions').forEach(button => {
+    scope.querySelectorAll('.btn-prepare-instructions').forEach(button => {
       button.addEventListener('click', async () => {
         const orderId = button.getAttribute('data-order-id');
         button.disabled = true;
@@ -1652,7 +1718,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-resolve-payment').forEach(button => {
+    scope.querySelectorAll('.btn-resolve-payment').forEach(button => {
       button.addEventListener('click', () => {
         const orderId = button.getAttribute('data-order-id');
         const expired = orders.find(order => order.id === orderId)?.payment_review_status === 'required';
@@ -1687,7 +1753,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-verify-payment').forEach(b => {
+    scope.querySelectorAll('.btn-verify-payment').forEach(b => {
       b.addEventListener('click', async () => {
         const orderId = b.getAttribute('data-order-id');
         if(!isCurrent() || !canLeave())return;
@@ -1695,13 +1761,13 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-confirm-pickup').forEach(button => button.addEventListener('click', async () => {
+    scope.querySelectorAll('.btn-confirm-pickup').forEach(button => button.addEventListener('click', async () => {
       if (!window.confirm('Confirm the goods have physically been collected? This may record a vendor payable under the snapshotted agreement.')) return;
       button.disabled = true;
       try { await confirmSupplierPickup(button.dataset.orderId); await loadActiveTabData(); }
       catch (error) { showSessionMessage(error.message); button.disabled = false; }
     }));
-    container.querySelectorAll('.btn-confirm-supplier').forEach(b => {
+    scope.querySelectorAll('.btn-confirm-supplier').forEach(b => {
       b.addEventListener('click', async () => {
         const orderId = b.getAttribute('data-order-id');
         const notes = prompt('Enter supplier / warehouse fulfillment notes (optional):');
@@ -1718,7 +1784,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-reconcile-stock').forEach(b => b.addEventListener('click', async () => {
+    scope.querySelectorAll('.btn-reconcile-stock').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true;
       try {
         const shipmentId = b.getAttribute('data-shipment-id');
@@ -1751,7 +1817,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       finally { b.disabled = false; }
     }));
 
-    container.querySelectorAll('.btn-rto-order').forEach(b => {
+    scope.querySelectorAll('.btn-rto-order').forEach(b => {
       b.addEventListener('click', async () => {
         const orderId = b.getAttribute('data-order-id');
         const reason = prompt('Enter RTO reason (e.g. customer refused, unreachable, bad address):');
@@ -1772,7 +1838,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-rto-receive').forEach(b => {
+    scope.querySelectorAll('.btn-rto-receive').forEach(b => {
       b.addEventListener('click', async () => {
         const orderId = b.getAttribute('data-order-id');
         const order = orders.find(item => item.id === orderId);
@@ -1801,7 +1867,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-rto-inspect').forEach(b => {
+    scope.querySelectorAll('.btn-rto-inspect').forEach(b => {
       b.addEventListener('click', async () => {
         const orderId = b.getAttribute('data-order-id');
         const order = orders.find(item => item.id === orderId);
@@ -1834,7 +1900,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-cancel-order').forEach(b => {
+    scope.querySelectorAll('.btn-cancel-order').forEach(b => {
       b.addEventListener('click', async () => {
         const orderId = b.getAttribute('data-order-id');
         if (confirm('Are you sure you want to cancel this order and release held stock?')) {
@@ -1850,7 +1916,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.ord-action-group, .admin-order-evidence').forEach(el => {
+    scope.querySelectorAll('.ord-action-group, .admin-order-evidence').forEach(el => {
       el.addEventListener('click', e => e.stopPropagation());
     });
 
@@ -1860,7 +1926,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       loadActiveTabData();
     };
 
-    container.querySelectorAll('.ord-row-clickable, .ord-card.is-clickable').forEach(el => {
+    scope.querySelectorAll('.ord-row-clickable, .ord-card.is-clickable').forEach(el => {
       el.addEventListener('click', () => {
         navigateToOrder(el.getAttribute('data-order-id'));
       });
@@ -1872,25 +1938,28 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-dispatch-order').forEach(b => {
+    scope.querySelectorAll('.btn-dispatch-order').forEach(b => {
       b.addEventListener('click', () => {
         openDispatchModal(b.getAttribute('data-order-id'), b);
       });
     });
-    container.querySelectorAll('.btn-mark-delivered').forEach(b => b.addEventListener('click', async () => {
+    scope.querySelectorAll('.btn-mark-delivered').forEach(b => b.addEventListener('click', async () => {
       const shipmentId = b.getAttribute('data-shipment-id');
       if (!shipmentId || !confirm('Confirm the courier delivered this parcel and collected COD, if applicable?')) return;
       b.disabled = true;
       try { await updateAdminShipmentStatus(shipmentId, { status: 'delivered' }); await loadActiveTabData(); }
       catch (error) { alert(error.message || 'Unable to mark delivery'); b.disabled = false; }
     }));
-    container.querySelectorAll('.btn-update-shipment').forEach(b => b.addEventListener('click', async () => {
+    scope.querySelectorAll('.btn-update-shipment').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true;
       try {
         await updateAdminShipmentStatus(b.getAttribute('data-shipment-id'), { status: b.getAttribute('data-next') });
         await loadActiveTabData();
       } catch (error) { alert(error.message || 'Unable to update courier status'); b.disabled = false; }
     }));
+    }
+
+    wireOrderRowBindings(container);
   }
 
   // 3. Inventory Tab
@@ -1902,6 +1971,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     const invQp = new URLSearchParams(window.location?.search || '');
     let searchQuery = invQp.get('q') || '';
     let activeFilter = invQp.get('filter') || 'all'; // 'all', 'low', 'zero', 'low_or_zero', 'alerts', 'normal'
+    let invShownCount = ADMIN_BATCH_SIZE;
 
     function renderInventoryView() {
       if (view !== viewGeneration) return;
@@ -1948,7 +2018,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         return '#4ADE80';
       }
 
-      const desktopRowsHtml = filtered.map(it => {
+      function renderDesktopRowHtml(it) {
         const thumbUrl = sanitizeMediaUrl(it.image_url, '/images/storefront-empty.svg');
         const alertTag = it.has_open_shortage
           ? '<span class="inv-alert-chip is-danger">Shortage</span>'
@@ -1956,7 +2026,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             ? '<span class="inv-alert-chip is-warn">Ownership review</span>'
             : '';
         return `
-        <tr class="inv-row inv-clickable" data-id="${escapeHtml(it.supplier_variant_id)}" tabindex="0" role="link" aria-label="Inspect ${escapeHtml(it.product_title)} ${escapeHtml(it.sku)}">
+        <tr class="inv-row inv-clickable az-virtual-row" data-id="${escapeHtml(it.supplier_variant_id)}" tabindex="0" role="link" aria-label="Inspect ${escapeHtml(it.product_title)} ${escapeHtml(it.sku)}">
           <td style="font-weight: 600;">
             <div class="inv-prod-cell">
               <img class="inv-thumb" src="${escapeHtml(thumbUrl)}" alt="" width="36" height="44" loading="lazy" />
@@ -1999,9 +2069,9 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           </td>
         </tr>
       `;
-      }).join('');
+      }
 
-      const mobileCardsHtml = filtered.map(it => {
+      function renderMobileCardHtml(it) {
         const thumbUrl = sanitizeMediaUrl(it.image_url, '/images/storefront-empty.svg');
         const alertTag = it.has_open_shortage
           ? '<span class="inv-alert-chip is-danger">Shortage</span>'
@@ -2009,7 +2079,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             ? '<span class="inv-alert-chip is-warn">Ownership review</span>'
             : '';
         return `
-        <div class="inv-card inv-clickable" data-id="${escapeHtml(it.supplier_variant_id)}" tabindex="0" role="link" aria-label="Inspect ${escapeHtml(it.product_title)} ${escapeHtml(it.sku)}">
+        <div class="inv-card inv-clickable az-virtual-card" data-id="${escapeHtml(it.supplier_variant_id)}" tabindex="0" role="link" aria-label="Inspect ${escapeHtml(it.product_title)} ${escapeHtml(it.sku)}">
           <div class="inv-card-header">
             <div class="inv-prod-cell">
               <img class="inv-thumb" src="${escapeHtml(thumbUrl)}" alt="" width="36" height="44" loading="lazy" />
@@ -2048,7 +2118,17 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           </details>
         </div>
       `;
-      }).join('');
+      }
+
+      const invPager = createClientLoadMore(filtered, ADMIN_BATCH_SIZE);
+      if (invShownCount > ADMIN_BATCH_SIZE) {
+        while (invPager.shown() < Math.min(invShownCount, filtered.length) && invPager.hasMore()) {
+          invPager.loadMore();
+        }
+      }
+      const visibleItems = invPager.visible();
+      const desktopRowsHtml = visibleItems.map(renderDesktopRowHtml).join('');
+      const mobileCardsHtml = visibleItems.map(renderMobileCardHtml).join('');
 
       container.innerHTML = `
         <div class="inv-workspace">
@@ -2117,14 +2197,15 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
                     <th>Status</th>
                   </tr>
                 </thead>
-                <tbody>${desktopRowsHtml}</tbody>
+                <tbody id="inv-table-body">${desktopRowsHtml}</tbody>
               </table>
             </div>
 
             <!-- 4. Mobile Cards View -->
-            <div class="inv-cards-mobile">
+            <div class="inv-cards-mobile" id="inv-cards-mobile">
               ${mobileCardsHtml}
             </div>
+            <div id="inv-load-more-footer"></div>
           ` : `
             <div class="inv-empty-state">
               <p style="font-size: 1rem; font-weight: 600; margin-bottom: 8px;">No inventory items match your search or filter</p>
@@ -2145,18 +2226,22 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         </div>
       `;
 
-      // Mount stock hold details
+      // Mount stock hold details for visible items
       stockHoldViews.length = 0;
-      for (const item of filtered) {
-        container.querySelectorAll(`[data-inventory-holds="${item.supplier_variant_id}"]`).forEach(host => {
-          stockHoldViews.push(mountStockHolds(host, item.supplier_variant_id, null, () => view === viewGeneration && authenticated));
-        });
+      function mountHoldsForItems(scopeEl, subset) {
+        for (const item of subset) {
+          scopeEl.querySelectorAll(`[data-inventory-holds="${item.supplier_variant_id}"]`).forEach(host => {
+            stockHoldViews.push(mountStockHolds(host, item.supplier_variant_id, null, () => view === viewGeneration && authenticated));
+          });
+        }
       }
+      mountHoldsForItems(container, visibleItems);
 
       // Wire search input
       const searchInput = container.querySelector('#inv-search-input');
       searchInput?.addEventListener('input', () => {
         searchQuery = searchInput.value;
+        invShownCount = ADMIN_BATCH_SIZE;
         renderInventoryView();
         const freshInput = container.querySelector('#inv-search-input');
         if (freshInput) {
@@ -2169,12 +2254,14 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
       container.querySelector('#inv-search-clear')?.addEventListener('click', () => {
         searchQuery = '';
+        invShownCount = ADMIN_BATCH_SIZE;
         renderInventoryView();
       });
 
       container.querySelector('#inv-reset-filter')?.addEventListener('click', () => {
         searchQuery = '';
         activeFilter = 'all';
+        invShownCount = ADMIN_BATCH_SIZE;
         renderInventoryView();
       });
 
@@ -2182,33 +2269,33 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       container.querySelectorAll('.inv-filter-pill').forEach(pill => {
         pill.addEventListener('click', () => {
           activeFilter = pill.dataset?.filter || pill.getAttribute('data-filter');
+          invShownCount = ADMIN_BATCH_SIZE;
           renderInventoryView();
         });
       });
 
-      // Wire row/card click to open Inventory Detail Page (skip interactive stepper/details clicks)
-      container.querySelectorAll('.inv-clickable').forEach(el => {
-        const openDetail = () => {
-          const svId = el.getAttribute('data-id');
-          if (!svId) return;
-          navigatePath(adminPath(`inventory/${encodeURIComponent(svId)}`));
-          loadActiveTabData();
-        };
-        el.addEventListener('click', event => {
-          if (event.target?.closest?.('.inv-stepper, button, input, select, a, details, summary')) return;
-          openDetail();
-        });
-        el.addEventListener('keydown', event => {
-          if (event.target !== el) return;
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
+      function wireInventoryRows(scopeEl) {
+        scopeEl.querySelectorAll('.inv-clickable').forEach(el => {
+          const openDetail = () => {
+            const svId = el.getAttribute('data-id');
+            if (!svId) return;
+            navigatePath(adminPath(`inventory/${encodeURIComponent(svId)}`));
+            loadActiveTabData();
+          };
+          el.addEventListener('click', event => {
+            if (event.target?.closest?.('.inv-stepper, button, input, select, a, details, summary')) return;
             openDetail();
-          }
+          });
+          el.addEventListener('keydown', event => {
+            if (event.target !== el) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              openDetail();
+            }
+          });
         });
-      });
 
-      // Wire inline physical stock steppers and saving
-      container.querySelectorAll('.inv-stepper').forEach(stepper => {
+        scopeEl.querySelectorAll('.inv-stepper').forEach(stepper => {
         const id = stepper.getAttribute('data-id');
         const item = items.find(row => row.supplier_variant_id === id);
         if (!item) return;
@@ -2320,6 +2407,54 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           }
         });
       });
+      }
+
+      wireInventoryRows(container);
+
+      function updateInventoryFooter() {
+        const footer = container.querySelector('#inv-load-more-footer');
+        if (!footer) return;
+        footer.innerHTML = renderLoadMoreBar({
+          shown: invPager.shown(),
+          total: invPager.total(),
+          batchSize: ADMIN_BATCH_SIZE,
+          noun: 'SKUs',
+          buttonId: 'inv-load-more-btn',
+          resetId: 'inv-collapse-btn',
+          topId: 'inv-top-btn',
+        });
+        footer.querySelector('#inv-load-more-btn')?.addEventListener('click', () => {
+          const added = invPager.loadMore();
+          invShownCount = invPager.shown();
+          if (added.length) {
+            const tbody = container.querySelector('#inv-table-body');
+            if (tbody) {
+              const rowHost = document.createElement('tbody');
+              rowHost.innerHTML = added.map(renderDesktopRowHtml).join('');
+              wireInventoryRows(rowHost);
+              mountHoldsForItems(rowHost, added);
+              tbody.append(...rowHost.children);
+            }
+            const mobileHost = container.querySelector('#inv-cards-mobile');
+            if (mobileHost) {
+              const cardHost = document.createElement('div');
+              cardHost.innerHTML = added.map(renderMobileCardHtml).join('');
+              wireInventoryRows(cardHost);
+              mountHoldsForItems(cardHost, added);
+              mobileHost.append(...cardHost.children);
+            }
+          }
+          updateInventoryFooter();
+        });
+        footer.querySelector('#inv-collapse-btn')?.addEventListener('click', () => {
+          invShownCount = ADMIN_BATCH_SIZE;
+          renderInventoryView();
+          scrollToElementTop(container);
+        });
+        footer.querySelector('#inv-top-btn')?.addEventListener('click', () => scrollToElementTop(container));
+      }
+
+      updateInventoryFooter();
 
       // Wire test-compatible hidden adjust form
       const hiddenForm = container.querySelector('#inventory-adjust-form');
@@ -2370,6 +2505,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     let couponSearch = '';
     let couponFilter = 'all'; // 'all', 'active', 'inactive', 'percentage', 'fixed_amount', 'free_shipping'
+    let couponShownCount = ADMIN_BATCH_SIZE;
 
     const totalVouchers = coupons.length;
     const activeVouchers = coupons.filter(c => c.is_active).length;
@@ -2402,67 +2538,64 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     }
 
-    function renderCouponRows() {
-      const filtered = getFilteredCoupons();
-
-      const rowsHtml = filtered.map(c => {
-        const pct = c.usage_limit ? Math.min(100, Math.round((c.times_used / c.usage_limit) * 100)) : null;
-
-        return `
-          <tr class="sup-row-clickable" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
-            <td>
-              <button type="button" class="cpn-code-badge btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Click to copy voucher code" aria-label="Copy voucher code ${escapeHtml(c.code)}" title="Copy voucher code">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                <span>${escapeHtml(c.code)}</span>
-              </button>
-            </td>
-            <td>
-              <div class="cpn-val-tag">
-                ${c.discount_type === 'percentage' ? `${c.discount_value}% OFF` : c.discount_type === 'fixed_amount' ? `${formatPkr(c.discount_value)} OFF` : '100% Free Shipping'}
+    function renderCouponRowHtml(c) {
+      const pct = c.usage_limit ? Math.min(100, Math.round((c.times_used / c.usage_limit) * 100)) : null;
+      return `
+        <tr class="az-virtual-row">
+          <td>
+            <button type="button" class="cpn-code-badge btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Click to copy voucher code" aria-label="Copy voucher code ${escapeHtml(c.code)}" title="Copy voucher code">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+              <span>${escapeHtml(c.code)}</span>
+            </button>
+          </td>
+          <td>
+            <div class="cpn-val-tag">
+              ${c.discount_type === 'percentage' ? `${c.discount_value}% OFF` : c.discount_type === 'fixed_amount' ? `${formatPkr(c.discount_value)} OFF` : '100% Free Shipping'}
+            </div>
+            <div class="cpn-type-sub">${escapeHtml(c.discount_type.replace('_', ' '))}</div>
+          </td>
+          <td>
+            <div style="font-weight: 600; color: #FFFFFF; font-variant-numeric: tabular-nums;">
+              ${c.min_subtotal?.formatted || formatPkr(c.min_subtotal_minor || 0)}
+            </div>
+            <div class="cpn-type-sub">Min order spend</div>
+          </td>
+          <td>
+            <div class="cpn-usage-wrap">
+              <div class="cpn-usage-meta">
+                <span>${c.times_used} ${c.usage_limit ? `/ ${c.usage_limit}` : 'uses'}</span>
+                <span>${c.usage_limit ? (c.times_used >= c.usage_limit ? 'Exhausted' : `${c.usage_limit - c.times_used} left`) : 'Unlimited'}</span>
               </div>
-              <div class="cpn-type-sub">${escapeHtml(c.discount_type.replace('_', ' '))}</div>
-            </td>
-            <td>
-              <div style="font-weight: 600; color: #FFFFFF; font-variant-numeric: tabular-nums;">
-                ${c.min_subtotal?.formatted || formatPkr(c.min_subtotal_minor || 0)}
-              </div>
-              <div class="cpn-type-sub">Min order spend</div>
-            </td>
-            <td>
-              <div class="cpn-usage-wrap">
-                <div class="cpn-usage-meta">
-                  <span>${c.times_used} ${c.usage_limit ? `/ ${c.usage_limit}` : 'uses'}</span>
-                  <span>${c.usage_limit ? (c.times_used >= c.usage_limit ? 'Exhausted' : `${c.usage_limit - c.times_used} left`) : 'Unlimited'}</span>
+              ${c.usage_limit ? `
+                <div class="cpn-progress-bar">
+                  <div class="cpn-progress-fill ${c.times_used >= c.usage_limit ? 'is-exhausted' : ''}" style="width: ${pct}%;"></div>
                 </div>
-                ${c.usage_limit ? `
-                  <div class="cpn-progress-bar">
-                    <div class="cpn-progress-fill ${c.times_used >= c.usage_limit ? 'is-exhausted' : ''}" style="width: ${pct}%;"></div>
-                  </div>
-                ` : ''}
-              </div>
-            </td>
-            <td>
-              <span class="cpn-status-badge is-${c.is_active ? 'active' : 'inactive'}">
-                <span class="cpn-pill-dot cpn-dot-${c.is_active ? 'active' : 'inactive'}"></span>
-                ${c.is_active ? 'Active' : 'Inactive'}
-              </span>
-            </td>
-            <td style="text-align: right;">
-              <div class="cpn-action-group">
-                <button type="button" class="cpn-action-btn is-copy btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Copy voucher code" aria-label="Copy voucher code ${escapeHtml(c.code)}" title="Copy voucher code">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                </button>
-                <button type="button" class="cpn-action-btn is-del btn-del-coupon" data-coupon-id="${c.id}" data-tooltip="Delete voucher code" aria-label="Delete coupon ${escapeHtml(c.code)}" title="Delete voucher code">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
-                </button>
-              </div>
-            </td>
-          </tr>
-        `;
-      }).join('');
+              ` : ''}
+            </div>
+          </td>
+          <td>
+            <span class="cpn-status-badge is-${c.is_active ? 'active' : 'inactive'}">
+              <span class="cpn-pill-dot cpn-dot-${c.is_active ? 'active' : 'inactive'}"></span>
+              ${c.is_active ? 'Active' : 'Inactive'}
+            </span>
+          </td>
+          <td style="text-align: right;">
+            <div class="cpn-action-group">
+              <button type="button" class="cpn-action-btn is-copy btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Copy voucher code" aria-label="Copy voucher code ${escapeHtml(c.code)}" title="Copy voucher code">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              </button>
+              <button type="button" class="cpn-action-btn is-del btn-del-coupon" data-coupon-id="${c.id}" data-tooltip="Delete voucher code" aria-label="Delete coupon ${escapeHtml(c.code)}" title="Delete voucher code">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }
 
-      const cardsHtml = filtered.map(c => `
-        <div class="cpn-card">
+    function renderCouponCardHtml(c) {
+      return `
+        <div class="cpn-card az-virtual-card">
           <div class="cpn-card-top">
             <button type="button" class="cpn-code-badge btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Copy voucher code" title="Copy code">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
@@ -2496,7 +2629,20 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             </button>
           </div>
         </div>
-      `).join('');
+      `;
+    }
+
+    function renderCouponRows() {
+      const filtered = getFilteredCoupons();
+      const cpnPager = createClientLoadMore(filtered, ADMIN_BATCH_SIZE);
+      if (couponShownCount > ADMIN_BATCH_SIZE) {
+        while (cpnPager.shown() < Math.min(couponShownCount, filtered.length) && cpnPager.hasMore()) {
+          cpnPager.loadMore();
+        }
+      }
+      const visibleCoupons = cpnPager.visible();
+      const rowsHtml = visibleCoupons.map(renderCouponRowHtml).join('');
+      const cardsHtml = visibleCoupons.map(renderCouponCardHtml).join('');
 
       const tbody = container.querySelector('#cpn-table-body');
       if (tbody) {
@@ -2508,11 +2654,51 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         mobileList.innerHTML = cardsHtml || '<div style="padding: 24px; text-align: center; color: rgba(255,255,255,0.4); background: var(--admin-bg-card); border-radius: 12px;">No coupons match this filter.</div>';
       }
 
-      attachRowListeners();
+      attachRowListeners(container);
+
+      const updateCouponsFooter = () => {
+        const footer = container.querySelector('#cpn-load-more-footer');
+        if (!footer) return;
+        footer.innerHTML = renderLoadMoreBar({
+          shown: cpnPager.shown(),
+          total: cpnPager.total(),
+          batchSize: ADMIN_BATCH_SIZE,
+          noun: 'vouchers',
+          buttonId: 'cpn-load-more-btn',
+          resetId: 'cpn-collapse-btn',
+          topId: 'cpn-top-btn',
+        });
+        footer.querySelector('#cpn-load-more-btn')?.addEventListener('click', () => {
+          const added = cpnPager.loadMore();
+          couponShownCount = cpnPager.shown();
+          if (added.length) {
+            if (tbody) {
+              const rowHost = document.createElement('tbody');
+              rowHost.innerHTML = added.map(renderCouponRowHtml).join('');
+              attachRowListeners(rowHost);
+              tbody.append(...rowHost.children);
+            }
+            if (mobileList) {
+              const cardHost = document.createElement('div');
+              cardHost.innerHTML = added.map(renderCouponCardHtml).join('');
+              attachRowListeners(cardHost);
+              mobileList.append(...cardHost.children);
+            }
+          }
+          updateCouponsFooter();
+        });
+        footer.querySelector('#cpn-collapse-btn')?.addEventListener('click', () => {
+          couponShownCount = ADMIN_BATCH_SIZE;
+          renderCouponRows();
+          scrollToElementTop(container);
+        });
+        footer.querySelector('#cpn-top-btn')?.addEventListener('click', () => scrollToElementTop(container));
+      };
+      updateCouponsFooter();
     }
 
-    function attachRowListeners() {
-      container.querySelectorAll('.btn-del-coupon').forEach(b => {
+    function attachRowListeners(scopeEl = container) {
+      scopeEl.querySelectorAll('.btn-del-coupon').forEach(b => {
         b.addEventListener('click', async () => {
           const id = b.getAttribute('data-coupon-id');
           if (confirm('Delete this coupon code?')) {
@@ -2523,7 +2709,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         });
       });
 
-      container.querySelectorAll('.btn-copy-coupon').forEach(btn => {
+      scopeEl.querySelectorAll('.btn-copy-coupon').forEach(btn => {
         btn.addEventListener('click', async (e) => {
           e.stopPropagation();
           const code = btn.getAttribute('data-code');
@@ -2612,6 +2798,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         </div>
 
         <div class="cpn-cards-mobile" id="cpn-mobile-list"></div>
+        <div id="cpn-load-more-footer"></div>
 
         <!-- Quick-Create Modal -->
         <div id="cpn-create-modal" class="cpn-modal-backdrop" style="display: none;">
@@ -2670,6 +2857,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     container.querySelectorAll('.cpn-filter-pill').forEach(pill => {
       pill.addEventListener('click', () => {
         couponFilter = pill.getAttribute('data-filter') || 'all';
+        couponShownCount = ADMIN_BATCH_SIZE;
         container.querySelectorAll('.cpn-filter-pill').forEach(p => p.classList.toggle('is-active', p.getAttribute('data-filter') === couponFilter));
         renderCouponRows();
       });
@@ -2680,11 +2868,13 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     const searchClear = container.querySelector('#cpn-search-clear');
     searchInput?.addEventListener('input', () => {
       couponSearch = searchInput.value.trim();
+      couponShownCount = ADMIN_BATCH_SIZE;
       if (searchClear) searchClear.style.display = couponSearch ? 'block' : 'none';
       renderCouponRows();
     });
     searchClear?.addEventListener('click', () => {
       couponSearch = '';
+      couponShownCount = ADMIN_BATCH_SIZE;
       if (searchInput) searchInput.value = '';
       searchClear.style.display = 'none';
       renderCouponRows();
@@ -2765,9 +2955,11 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   async function renderReturnsTab(container, view) {
     const returns = await fetchAdminReturns({status:returnsStatus});
     if (view !== viewGeneration) return;
+    const retPager = createClientLoadMore(returns, ADMIN_BATCH_SIZE);
 
-    const rowsHtml = returns.map(r => `
-      <tr>
+    function renderReturnRowHtml(r) {
+      return `
+      <tr class="az-virtual-row">
         <td data-label="Return ID">${fmtCode(String(r.id).slice(0, 8))}${returnEvidence(r)}</td>
         <td data-label="Type">${fmtLabel('return_type', r.return_type)}</td>
         <td data-label="Reason">${fmtLabel('return_reason', r.reason)}</td>
@@ -2818,7 +3010,10 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             ${r.replacement_shipment_status === 'delivered' && r.replacement_charge?.minor>0 ? `<button class="btn btn-secondary btn-remit-replacement" data-shipment-id="${r.replacement_shipment_id}">Replacement COD settlement</button>` : ''}` : ''}
         </td>
       </tr>
-    `).join('');
+    `;
+    }
+
+    const rowsHtml = retPager.visible().map(renderReturnRowHtml).join('');
 
     container.innerHTML = `
       <div>
@@ -2837,16 +3032,19 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
                 <th style="text-align: right;">Actions</th>
               </tr>
             </thead>
-            <tbody>${rowsHtml.length ? rowsHtml : '<tr><td colspan="7" class="az-table-empty">No return requests filed.</td></tr>'}</tbody>
+            <tbody id="ret-table-body">${rowsHtml.length ? rowsHtml : '<tr><td colspan="7" class="az-table-empty">No return requests filed.</td></tr>'}</tbody>
           </table>
         </div>
+        <div id="ret-load-more-footer"></div>
       </div>
     `;
 
     const returnFilter=container.querySelector('#admin-return-filters');
     returnFilter.addEventListener('submit',event=>{event.preventDefault();if(!canLeave())return;returnsStatus=returnFilter.querySelector('select').value;loadActiveTabData();});
-    container.querySelectorAll('.btn-remit-replacement').forEach(button=>button.addEventListener('click',()=>openSettlement(button.getAttribute('data-shipment-id'),button,view)));
-    container.querySelectorAll('.btn-approve-ret').forEach(b => {
+
+    function wireReturnRowActions(scopeEl = container) {
+    scopeEl.querySelectorAll('.btn-remit-replacement').forEach(button=>button.addEventListener('click',()=>openSettlement(button.getAttribute('data-shipment-id'),button,view)));
+    scopeEl.querySelectorAll('.btn-approve-ret').forEach(b => {
       b.addEventListener('click', async () => {
         const id = b.getAttribute('data-ret-id');
         const ret = returns.find(item => item.id === id);
@@ -2867,7 +3065,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.refund-adjustment-form').forEach(form => {
+    scopeEl.querySelectorAll('.refund-adjustment-form').forEach(form => {
       form.addEventListener('submit', async event => {
         event.preventDefault();
         const fields = new FormData(form);
@@ -2896,7 +3094,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-reject-ret').forEach(b => {
+    scopeEl.querySelectorAll('.btn-reject-ret').forEach(b => {
       b.addEventListener('click', async () => {
         const id = b.getAttribute('data-ret-id');
         if(!confirm('Reject this return and release any unused replacement reservation?'))return;
@@ -2906,7 +3104,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       });
     });
 
-    container.querySelectorAll('.btn-dispatch-replacement').forEach(b => b.addEventListener('click', async () => {
+    scopeEl.querySelectorAll('.btn-dispatch-replacement').forEach(b => b.addEventListener('click', async () => {
       const courier = prompt('Courier code (manual, trax, leopards, tcs, mnp, postex, call_courier):', 'manual');
       if (courier === null) return;
       const tracking = prompt('Replacement tracking number:');
@@ -2917,7 +3115,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         await loadActiveTabData();
       } catch (error) { alert(error.message || 'Replacement dispatch failed'); b.disabled = false; }
     }));
-    container.querySelectorAll('.btn-replacement-status').forEach(b => b.addEventListener('click', async () => {
+    scopeEl.querySelectorAll('.btn-replacement-status').forEach(b => b.addEventListener('click', async () => {
       const ret = returns.find(item => item.id === b.getAttribute('data-ret-id'));
       const next = b.getAttribute('data-next');
       const payload = { status: next };
@@ -2932,7 +3130,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       try { await updateAdminShipmentStatus(ret.replacement_shipment_id, payload); await loadActiveTabData(); }
       catch (error) { alert(error.message || 'Replacement status update failed'); b.disabled = false; }
     }));
-    container.querySelectorAll('.btn-inspect-replacement-rto').forEach(b => b.addEventListener('click', async () => {
+    scopeEl.querySelectorAll('.btn-inspect-replacement-rto').forEach(b => b.addEventListener('click', async () => {
       const ret = returns.find(item => item.id === b.getAttribute('data-ret-id'));
       const value = prompt('Sellable replacement units received:', '0');
       if (value === null) return;
@@ -2952,7 +3150,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       } catch (error) { alert(error.message || 'Replacement inspection failed'); b.disabled = false; }
     }));
 
-    container.querySelectorAll('.btn-complete-ret').forEach(b => {
+    scopeEl.querySelectorAll('.btn-complete-ret').forEach(b => {
       b.addEventListener('click', async () => {
         const id = b.getAttribute('data-ret-id');
         if (confirm('Complete the inspected return? A refund is recorded separately only after money has actually been sent.')) {
@@ -2964,7 +3162,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         }
       });
     });
-    container.querySelectorAll('.btn-record-refund').forEach(b => b.addEventListener('click', async () => {
+    scopeEl.querySelectorAll('.btn-record-refund').forEach(b => b.addEventListener('click', async () => {
       const ret = returns.find(item => item.id === b.getAttribute('data-ret-id'));
       const amountValue = prompt(`Actual refund sent (PKR; remaining ${formatPkr(ret.refund_outstanding.minor)}):`,
         String(ret.refund_outstanding.minor / 100));
@@ -2984,7 +3182,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       } catch (error) { alert(error.message || 'Unable to record paid refund'); b.disabled = false; }
     }));
 
-    container.querySelectorAll('.btn-receive-ret').forEach(b => b.addEventListener('click', async () => {
+    scopeEl.querySelectorAll('.btn-receive-ret').forEach(b => b.addEventListener('click', async () => {
       const ret = returns.find(item => item.id === b.getAttribute('data-ret-id'));
       const value = prompt(`Actual received quantity, recorded once (requested ${ret.quantity}):`, String(ret.quantity));
       if (value === null) return;
@@ -2998,7 +3196,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       catch (error) { alert(error.message || 'Failed to record receipt'); b.disabled = false; }
     }));
 
-    container.querySelectorAll('.btn-inspect-ret').forEach(b => b.addEventListener('click', async () => {
+    scopeEl.querySelectorAll('.btn-inspect-ret').forEach(b => b.addEventListener('click', async () => {
       const ret = returns.find(item => item.id === b.getAttribute('data-ret-id'));
       const sellableInput = prompt(`Cumulative sellable quantity (received ${ret.received_quantity}):`, String(ret.sellable_quantity));
       if (sellableInput === null) return;
@@ -3018,6 +3216,49 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         await loadActiveTabData();
       } catch (error) { alert(error.message || 'Failed to record inspection'); b.disabled = false; }
     }));
+    }
+
+    wireReturnRowActions(container);
+
+    function updateReturnsFooter() {
+      const footer = container.querySelector('#ret-load-more-footer');
+      if (!footer) return;
+      footer.innerHTML = renderLoadMoreBar({
+        shown: retPager.shown(),
+        total: retPager.total(),
+        batchSize: ADMIN_BATCH_SIZE,
+        noun: 'returns',
+        buttonId: 'ret-load-more-btn',
+        resetId: 'ret-collapse-btn',
+        topId: 'ret-top-btn',
+      });
+      footer.querySelector('#ret-load-more-btn')?.addEventListener('click', () => {
+        const added = retPager.loadMore();
+        if (added.length) {
+          const tbody = container.querySelector('#ret-table-body');
+          if (tbody) {
+            const rowHost = document.createElement('tbody');
+            rowHost.innerHTML = added.map(renderReturnRowHtml).join('');
+            wireReturnRowActions(rowHost);
+            tbody.append(...rowHost.children);
+          }
+        }
+        updateReturnsFooter();
+      });
+      footer.querySelector('#ret-collapse-btn')?.addEventListener('click', () => {
+        retPager.collapse();
+        const tbody = container.querySelector('#ret-table-body');
+        if (tbody) {
+          tbody.innerHTML = retPager.visible().map(renderReturnRowHtml).join('');
+          wireReturnRowActions(tbody);
+        }
+        updateReturnsFooter();
+        scrollToElementTop(container);
+      });
+      footer.querySelector('#ret-top-btn')?.addEventListener('click', () => scrollToElementTop(container));
+    }
+
+    updateReturnsFooter();
   }
 
   // 6. Suppliers Tab & Dedicated Financial Ledger
@@ -3254,6 +3495,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     let currentFilter = 'all';
     let searchQuery = '';
+    let supShownCount = ADMIN_BATCH_SIZE;
 
     container.innerHTML = `
       <div class="sup-workspace">
@@ -3364,8 +3606,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         return;
       }
 
-      // Desktop table HTML
-      const tableRows = filtered.map(s => {
+      function renderSupplierRowHtml(s) {
         const handle = s.portal_username || s.slug || s.id;
         const initial = (s.name || 'S').charAt(0).toUpperCase();
         const waClean = (s.whatsapp_number || '').replace(/\D/g, '');
@@ -3383,7 +3624,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             : `<span class="badge sup-badge-suspended" data-tooltip="Suspended">Suspended</span>`);
 
         return `
-          <tr class="sup-row-clickable" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
+          <tr class="sup-row-clickable az-virtual-row" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
             <td>
               <div class="sup-entity-cell">
                 <div class="sup-avatar">${initial}</div>
@@ -3423,10 +3664,9 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             </td>
           </tr>
         `;
-      }).join('');
+      }
 
-      // Mobile cards HTML
-      const cardsHtml = filtered.map(s => {
+      function renderSupplierCardHtml(s) {
         const handle = s.portal_username || s.slug || s.id;
         const initial = (s.name || 'S').charAt(0).toUpperCase();
         const waClean = (s.whatsapp_number || '').replace(/\D/g, '');
@@ -3444,7 +3684,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             : `<span class="badge sup-badge-suspended">Suspended</span>`);
 
         return `
-          <div class="sup-card-mobile is-clickable" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
+          <div class="sup-card-mobile is-clickable az-virtual-card" data-handle="${escapeHtml(handle)}" role="button" tabindex="0" aria-label="Open supplier ${escapeHtml(s.name)}">
             <div class="sup-card-mobile-top">
               <div class="sup-entity-cell">
                 <div class="sup-avatar">${initial}</div>
@@ -3486,7 +3726,17 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             </div>
           </div>
         `;
-      }).join('');
+      }
+
+      const supPager = createClientLoadMore(filtered, ADMIN_BATCH_SIZE);
+      if (supShownCount > ADMIN_BATCH_SIZE) {
+        while (supPager.shown() < Math.min(supShownCount, filtered.length) && supPager.hasMore()) {
+          supPager.loadMore();
+        }
+      }
+      const visibleSuppliers = supPager.visible();
+      const tableRows = visibleSuppliers.map(renderSupplierRowHtml).join('');
+      const cardsHtml = visibleSuppliers.map(renderSupplierCardHtml).join('');
 
       listEl.innerHTML = `
         <table class="sup-table-desktop">
@@ -3499,9 +3749,10 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
               <th style="text-align: right;">Actions</th>
             </tr>
           </thead>
-          <tbody>${tableRows}</tbody>
+          <tbody id="sup-table-body">${tableRows}</tbody>
         </table>
-        <div class="sup-cards-mobile">${cardsHtml}</div>
+        <div class="sup-cards-mobile" id="sup-cards-mobile">${cardsHtml}</div>
+        <div id="sup-load-more-footer"></div>
       `;
 
       const openSupplierDetail = handle => {
@@ -3510,46 +3761,93 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         renderSuppliersTab(container, viewGeneration);
       };
 
-      listEl.querySelectorAll('.sup-row-clickable, .sup-card-mobile.is-clickable').forEach(row => {
-        row.addEventListener('click', () => {
-          openSupplierDetail(row.getAttribute('data-handle'));
+      function wireSupplierRows(scopeEl) {
+        scopeEl.querySelectorAll('.sup-row-clickable, .sup-card-mobile.is-clickable').forEach(row => {
+          row.addEventListener('click', () => {
+            openSupplierDetail(row.getAttribute('data-handle'));
+          });
+          row.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            if (event.target?.closest?.('a, button')) return;
+            event.preventDefault();
+            openSupplierDetail(row.getAttribute('data-handle'));
+          });
         });
-        row.addEventListener('keydown', event => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          if (event.target?.closest?.('a, button')) return;
-          event.preventDefault();
-          openSupplierDetail(row.getAttribute('data-handle'));
+
+        scopeEl.querySelectorAll('.sup-whatsapp-btn').forEach(link => {
+          link.addEventListener('click', event => event.stopPropagation());
         });
-      });
 
-      listEl.querySelectorAll('.sup-whatsapp-btn').forEach(link => {
-        link.addEventListener('click', event => event.stopPropagation());
-      });
-
-      listEl.querySelectorAll('.sup-btn-ledger').forEach(btn => {
-        btn.addEventListener('click', event => {
-          event.stopPropagation();
-          const handle = btn.getAttribute('data-handle');
-          navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}/ledger`));
-          renderSuppliersTab(container, viewGeneration);
+        scopeEl.querySelectorAll('.sup-btn-ledger').forEach(btn => {
+          btn.addEventListener('click', event => {
+            event.stopPropagation();
+            const handle = btn.getAttribute('data-handle');
+            navigatePath(adminPath(`suppliers/${encodeURIComponent(handle)}/ledger`));
+            renderSuppliersTab(container, viewGeneration);
+          });
         });
-      });
 
-      listEl.querySelectorAll('.btn-manage-stock-users').forEach(btn => {
-        btn.addEventListener('click', event => {
-          event.stopPropagation();
-          const supId = btn.getAttribute('data-supplier-id');
-          const sup = suppliers.find(s => String(s.id) === String(supId));
-          if (sup) {
-            const usersModal = createVendorUsersModal(sup, {
-              onClose: () => {
-                if (activeTab === 'suppliers') renderSuppliersTab(container, viewGeneration);
-              }
-            });
-            document.body.appendChild(usersModal);
+        scopeEl.querySelectorAll('.btn-manage-stock-users').forEach(btn => {
+          btn.addEventListener('click', event => {
+            event.stopPropagation();
+            const supId = btn.getAttribute('data-supplier-id');
+            const sup = suppliers.find(s => String(s.id) === String(supId));
+            if (sup) {
+              const usersModal = createVendorUsersModal(sup, {
+                onClose: () => {
+                  if (activeTab === 'suppliers') renderSuppliersTab(container, viewGeneration);
+                }
+              });
+              document.body.appendChild(usersModal);
+            }
+          });
+        });
+      }
+
+      wireSupplierRows(listEl);
+
+      function updateSuppliersFooter() {
+        const footer = listEl.querySelector('#sup-load-more-footer');
+        if (!footer) return;
+        footer.innerHTML = renderLoadMoreBar({
+          shown: supPager.shown(),
+          total: supPager.total(),
+          batchSize: ADMIN_BATCH_SIZE,
+          noun: 'suppliers',
+          buttonId: 'sup-load-more-btn',
+          resetId: 'sup-collapse-btn',
+          topId: 'sup-top-btn',
+        });
+        footer.querySelector('#sup-load-more-btn')?.addEventListener('click', () => {
+          const added = supPager.loadMore();
+          supShownCount = supPager.shown();
+          if (added.length) {
+            const tbody = listEl.querySelector('#sup-table-body');
+            if (tbody) {
+              const rowHost = document.createElement('tbody');
+              rowHost.innerHTML = added.map(renderSupplierRowHtml).join('');
+              wireSupplierRows(rowHost);
+              tbody.append(...rowHost.children);
+            }
+            const mobileHost = listEl.querySelector('#sup-cards-mobile');
+            if (mobileHost) {
+              const cardHost = document.createElement('div');
+              cardHost.innerHTML = added.map(renderSupplierCardHtml).join('');
+              wireSupplierRows(cardHost);
+              mobileHost.append(...cardHost.children);
+            }
           }
+          updateSuppliersFooter();
         });
-      });
+        footer.querySelector('#sup-collapse-btn')?.addEventListener('click', () => {
+          supShownCount = ADMIN_BATCH_SIZE;
+          updateSupplierListView();
+          scrollToElementTop(container);
+        });
+        footer.querySelector('#sup-top-btn')?.addEventListener('click', () => scrollToElementTop(container));
+      }
+
+      updateSuppliersFooter();
     }
 
     // Search and filter listeners
@@ -3557,12 +3855,14 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     const searchClear = container.querySelector('#sup-search-clear');
     searchInput?.addEventListener('input', () => {
       searchQuery = searchInput.value;
+      supShownCount = ADMIN_BATCH_SIZE;
       if (searchClear) searchClear.style.display = searchQuery ? 'block' : 'none';
       updateSupplierListView();
     });
     searchClear?.addEventListener('click', () => {
       searchInput.value = '';
       searchQuery = '';
+      supShownCount = ADMIN_BATCH_SIZE;
       searchClear.style.display = 'none';
       searchInput.focus();
       updateSupplierListView();
@@ -3577,6 +3877,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         pill.classList.add('is-active');
         pill.setAttribute('aria-selected', 'true');
         currentFilter = pill.getAttribute('data-filter') || 'all';
+        supShownCount = ADMIN_BATCH_SIZE;
         updateSupplierListView();
       });
     });

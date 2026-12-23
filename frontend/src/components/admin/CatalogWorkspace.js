@@ -6,6 +6,14 @@ import { slugify } from '../../utils/slug.js';
 import { mountVariantStock } from './VariantStock.js';
 import { openFramingStudio } from './MediaFramingStudio.js';
 import { openMediaPickerModal, openCollectionPickerModal } from './EntityPickerModal.js';
+import {
+  ADMIN_BATCH_SIZE,
+  createClientLoadMore,
+  createMediaMemoryGuard,
+  dedupeAppendById,
+  renderLoadMoreBar,
+  scrollToElementTop,
+} from '../../utils/adminLoadMore.js';
 
 const button = (label, id = '', extra = '') => `<button type="button" class="btn btn-secondary" ${id ? `id="${id}"` : ''} ${extra}>${esc(label)}</button>`;
 const options = (items, selected) => items.map(([value, label]) => `<option value="${esc(value)}" ${String(selected ?? '') === String(value) ? 'selected' : ''}>${esc(label)}</option>`).join('');
@@ -120,7 +128,8 @@ export function mountCatalogSection(section, container, context) {
   let stockViews = [];
   let alive = true, busy = false, currentProduct = null, currentCollection = null;
   let mediaPage = 1, assets = [], assetTotal = 0, collections = [], links = [];
-  let mediaLibraryPage = 1, libraryAssets = [], mediaLibraryTotal = 0;
+  let mediaLibraryPage = 1, libraryAssets = [], mediaLibraryTotal = 0, mediaLibraryLoadingMore = false;
+  let mediaMemoryGuard = null;
   let mediaSearch = '', mediaKind = '';
   let searchDebounceTimer = null;
   let editingAssetId = null;
@@ -128,8 +137,10 @@ export function mountCatalogSection(section, container, context) {
   let posterEditingAssetId = null;
   const knownAssets = new Map();
   const posterDrafts = new Map();
-  let productsPage = 1, productFilter = { search: '', status: '', collection_id: '' };
+  let productsPage = 1, loadedProducts = [], productsTotal = 0, productsLoadingMore = false;
+  let productFilter = { search: '', status: '', collection_id: '' };
   let collectionSearchText = '';
+  let collectionShownCount = ADMIN_BATCH_SIZE;
   let colHeadingsOpen = false;
   let colScope = 'collections_page'; // 'collections_page' | 'homepage'
   let colPageTitle = 'All Collections';
@@ -305,7 +316,9 @@ export function mountCatalogSection(section, container, context) {
       }
     }
 
-    const pageSize = 10;
+    productsPage = 1;
+    productsLoadingMore = false;
+    const pageSize = ADMIN_BATCH_SIZE;
     const [data, categories] = await Promise.all([
       api.fetchOwnerProducts({ ...productFilter, page: productsPage, page_size: pageSize }),
       api.fetchOwnerCollections()
@@ -315,9 +328,9 @@ export function mountCatalogSection(section, container, context) {
     collections = categories.collections || [];
     context.setDirty(false);
 
-    const total = data.total || 0;
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    if (productsPage > totalPages) productsPage = totalPages;
+    loadedProducts = data.products || [];
+    productsTotal = data.total || 0;
+    const total = productsTotal;
 
     shell(`
       <div class="catalog-header-bar">
@@ -427,69 +440,122 @@ export function mountCatalogSection(section, container, context) {
         </div>
       ` : ''}
 
-      ${(data.products || []).length ? `<div class="catalog-grid">${data.products.map(p => {
-        const thumbUrl = p.image_url || p.media?.find(m => m.role === 'primary')?.asset?.url || p.media?.[0]?.asset?.url || '';
-        const statusClass = p.status === 'published' ? 'status-published' : (p.status === 'draft' ? 'status-draft' : 'status-archived');
-        const statusLabel = p.status === 'published' ? 'Published' : (p.status === 'draft' ? 'Draft' : 'Archived');
-        const displayTitle = p.title || 'Untitled draft';
-        const displaySlug = p.slug || 'no-slug';
-        return `
-          <article class="catalog-card catalog-product-card">
-            <div class="catalog-card-body">
-              <div class="catalog-card-media-wrapper">
-                ${thumbUrl
-                  ? `<img src="${esc(thumbUrl)}" alt="${esc(displayTitle)}" class="catalog-card-thumb" loading="lazy" decoding="async">`
-                  : `<div class="catalog-card-thumb catalog-card-thumb-empty" title="No image uploaded">
-                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                        <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                        <polyline points="21 15 16 10 5 21"></polyline>
-                      </svg>
-                    </div>`
-                }
-              </div>
-              <div class="catalog-card-info">
-                <div class="catalog-card-top-row">
-                  <span class="catalog-status-badge ${statusClass}">${statusLabel}</span>
-                  <span class="catalog-variants-count">${p.variants?.length || 0} variant${(p.variants?.length || 0) === 1 ? '' : 's'}</span>
-                </div>
-                <h3 class="catalog-card-title" title="${esc(displayTitle)}">${esc(displayTitle)}</h3>
-                <p class="catalog-card-slug" title="/${esc(displaySlug)}">/${esc(displaySlug)}</p>
-              </div>
-            </div>
-            <div class="catalog-card-actions">
-              <button type="button" class="btn-card-action btn-card-edit" data-edit-product="${esc(p.id)}" title="Edit product" aria-label="Edit product">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                </svg>
-              </button>
-              <button type="button" class="btn-card-action btn-card-delete" data-delete-product="${esc(p.id)}" data-status="${esc(p.status)}" title="Delete product" aria-label="Delete product">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                </svg>
-              </button>
-            </div>
-          </article>
-        `;
-      }).join('')}</div>`
+      ${loadedProducts.length ? `<div class="catalog-grid" id="catalog-products-grid">${loadedProducts.map(p => renderProductCardHtml(p)).join('')}</div>`
         : '<p>No products match. Create your first draft to begin.</p>'}
 
-      <div class="catalog-pagination">
-        <button type="button" class="btn-pagination" id="catalog-products-prev" ${productsPage <= 1 ? 'disabled' : ''} aria-label="Previous page" title="Previous page">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 18 9 12 15 6"></polyline>
-          </svg>
-        </button>
-        <span class="catalog-page-indicator"><span>Page </span><strong>${productsPage}</strong><span> of </span><strong>${totalPages}</strong></span>
-        <button type="button" class="btn-pagination" id="catalog-products-next" ${productsPage >= totalPages ? 'disabled' : ''} aria-label="Next page" title="Next page">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"></polyline>
-          </svg>
-        </button>
+      <div id="catalog-products-footer">
+        ${renderLoadMoreBar({
+          shown: loadedProducts.length,
+          total: productsTotal,
+          batchSize: ADMIN_BATCH_SIZE,
+          loading: productsLoadingMore,
+          noun: 'products',
+          buttonId: 'catalog-products-load-more',
+          resetId: 'catalog-products-collapse',
+          topId: 'catalog-products-top',
+        })}
       </div>
     `);
+
+    function renderProductCardHtml(p) {
+      const thumbUrl = p.image_url || p.media?.find(m => m.role === 'primary')?.asset?.url || p.media?.[0]?.asset?.url || '';
+      const statusClass = p.status === 'published' ? 'status-published' : (p.status === 'draft' ? 'status-draft' : 'status-archived');
+      const statusLabel = p.status === 'published' ? 'Published' : (p.status === 'draft' ? 'Draft' : 'Archived');
+      const displayTitle = p.title || 'Untitled draft';
+      const displaySlug = p.slug || 'no-slug';
+      return `
+        <article class="catalog-card catalog-product-card az-virtual-card" data-product-card="${esc(p.id)}">
+          <div class="catalog-card-body">
+            <div class="catalog-card-media-wrapper">
+              ${thumbUrl
+                ? `<img src="${esc(thumbUrl)}" alt="${esc(displayTitle)}" class="catalog-card-thumb" loading="lazy" decoding="async">`
+                : `<div class="catalog-card-thumb catalog-card-thumb-empty" title="No image uploaded">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                      <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                      <polyline points="21 15 16 10 5 21"></polyline>
+                    </svg>
+                  </div>`
+              }
+            </div>
+            <div class="catalog-card-info">
+              <div class="catalog-card-top-row">
+                <span class="catalog-status-badge ${statusClass}">${statusLabel}</span>
+                <span class="catalog-variants-count">${p.variants?.length || 0} variant${(p.variants?.length || 0) === 1 ? '' : 's'}</span>
+              </div>
+              <h3 class="catalog-card-title" title="${esc(displayTitle)}">${esc(displayTitle)}</h3>
+              <p class="catalog-card-slug" title="/${esc(displaySlug)}">/${esc(displaySlug)}</p>
+            </div>
+          </div>
+          <div class="catalog-card-actions">
+            <button type="button" class="btn-card-action btn-card-edit" data-edit-product="${esc(p.id)}" title="Edit product" aria-label="Edit product">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+              </svg>
+            </button>
+            <button type="button" class="btn-card-action btn-card-delete" data-delete-product="${esc(p.id)}" data-status="${esc(p.status)}" title="Delete product" aria-label="Delete product">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              </svg>
+            </button>
+          </div>
+        </article>
+      `;
+    }
+
+    const productsGrid = query('#catalog-products-grid');
+    mediaMemoryGuard?.disconnect();
+    mediaMemoryGuard = createMediaMemoryGuard(productsGrid);
+    mediaMemoryGuard.observeAll(productsGrid);
+
+    const updateProductsFooter = () => {
+      const footer = query('#catalog-products-footer');
+      if (!footer) return;
+      footer.innerHTML = renderLoadMoreBar({
+        shown: loadedProducts.length,
+        total: productsTotal,
+        batchSize: ADMIN_BATCH_SIZE,
+        loading: productsLoadingMore,
+        noun: 'products',
+        buttonId: 'catalog-products-load-more',
+        resetId: 'catalog-products-collapse',
+        topId: 'catalog-products-top',
+      });
+      bind('#catalog-products-load-more', async () => {
+        if (productsLoadingMore || loadedProducts.length >= productsTotal) return;
+        productsLoadingMore = true;
+        updateProductsFooter();
+        try {
+          const nextPage = productsPage + 1;
+          const nextData = await api.fetchOwnerProducts({ ...productFilter, page: nextPage, page_size: ADMIN_BATCH_SIZE });
+          if (!current()) return;
+          productsPage = nextPage;
+          productsTotal = nextData.total ?? productsTotal;
+          const { merged, added } = dedupeAppendById(loadedProducts, nextData.products || []);
+          loadedProducts = merged;
+          if (productsGrid && added.length) {
+            const cardHost = document.createElement('div');
+            cardHost.innerHTML = added.map(renderProductCardHtml).join('');
+            wireProductCards(cardHost);
+            productsGrid.append(...cardHost.children);
+            mediaMemoryGuard?.observeAll(productsGrid);
+          }
+        } catch (err) {
+          status(catalogError(err), true);
+        } finally {
+          productsLoadingMore = false;
+          if (current()) updateProductsFooter();
+        }
+      });
+      bind('#catalog-products-collapse', () => {
+        productsPage = 1;
+        action(products);
+        scrollToElementTop(container);
+      });
+      bind('#catalog-products-top', () => scrollToElementTop(container));
+    };
 
     bind('#catalog-new-product', () => action(() => api.createOwnerProduct(), product => editProduct(product)));
     bind('#catalog-clear-search', () => {
@@ -497,25 +563,29 @@ export function mountCatalogSection(section, container, context) {
       productsPage = 1;
       action(products);
     });
-    container.querySelectorAll('[data-edit-product]').forEach(node => node.addEventListener('click', () => action(() => api.fetchOwnerProduct(node.dataset.editProduct), p => editProduct(p))));
-    container.querySelectorAll('[data-delete-product]').forEach(node => node.addEventListener('click', () => {
-      const id = node.dataset.deleteProduct;
-      const prodStatus = node.dataset.status;
-      if (prodStatus === 'published') {
-        status('Make it unpublished first then delete', true);
-        if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-          window.alert('Make it unpublished first then delete');
+    function wireProductCards(scopeEl) {
+      if (!scopeEl) return;
+      scopeEl.querySelectorAll('[data-edit-product]').forEach(node => node.addEventListener('click', () => action(() => api.fetchOwnerProduct(node.dataset.editProduct), p => editProduct(p))));
+      scopeEl.querySelectorAll('[data-delete-product]').forEach(node => node.addEventListener('click', () => {
+        const id = node.dataset.deleteProduct;
+        const prodStatus = node.dataset.status;
+        if (prodStatus === 'published') {
+          status('Make it unpublished first then delete', true);
+          if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+            window.alert('Make it unpublished first then delete');
+          }
+          return;
         }
-        return;
-      }
-      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-        if (!window.confirm('Delete this product permanently? This action cannot be undone.')) return;
-      }
-      action(() => api.deleteOwnerProduct(id), async () => {
-        await products();
-        status('Product deleted.');
-      });
-    }));
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          if (!window.confirm('Delete this product permanently? This action cannot be undone.')) return;
+        }
+        action(() => api.deleteOwnerProduct(id), async () => {
+          await products();
+          status('Product deleted.');
+        });
+      }));
+    }
+    wireProductCards(productsGrid);
 
     const searchForm = query('#catalog-search');
     const triggerSearch = () => {
@@ -535,18 +605,7 @@ export function mountCatalogSection(section, container, context) {
     searchForm.querySelector('[name="status"]')?.addEventListener('change', triggerSearch);
     searchForm.querySelector('[name="collection_id"]')?.addEventListener('change', triggerSearch);
 
-    bind('#catalog-products-prev', () => {
-      if (productsPage > 1) {
-        productsPage--;
-        action(products);
-      }
-    });
-    bind('#catalog-products-next', () => {
-      if (productsPage < totalPages) {
-        productsPage++;
-        action(products);
-      }
-    });
+    updateProductsFooter();
 
     bind('#btn-toggle-prod-headings', () => {
       prodHeadingsOpen = !prodHeadingsOpen;
@@ -1734,6 +1793,75 @@ export function mountCatalogSection(section, container, context) {
     const visibleCollections = q
       ? collections.filter(c => (c.name || '').toLowerCase().includes(q) || (c.slug || '').toLowerCase().includes(q))
       : collections;
+    const collectionPager = createClientLoadMore(visibleCollections, ADMIN_BATCH_SIZE);
+    if (collectionShownCount > ADMIN_BATCH_SIZE) {
+      while (collectionPager.shown() < Math.min(collectionShownCount, visibleCollections.length) && collectionPager.hasMore()) {
+        collectionPager.loadMore();
+      }
+    }
+    const renderCollectionCardHtml = (c, index) => {
+      const thumbUrl = c.image_url || '';
+      const prodCount = c.product_count !== undefined ? c.product_count : 0;
+      return `
+        <article class="catalog-card catalog-collection-card az-virtual-card" data-collection-id="${esc(c.id)}">
+          <div class="catalog-card-body">
+            <div class="catalog-card-media-wrapper">
+              ${thumbUrl
+                ? `<img src="${esc(thumbUrl)}" alt="${esc(c.name)}" class="catalog-card-thumb" loading="lazy" decoding="async">`
+                : `<div class="catalog-card-thumb catalog-card-thumb-empty" title="No collection image">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                  </div>`
+              }
+            </div>
+            <div class="catalog-card-info">
+              <div class="catalog-card-top-row">
+                <span class="catalog-status-badge ${c.is_active ? 'status-published' : 'status-archived'}">${c.is_active ? 'Active' : 'Inactive'}</span>
+                <span class="catalog-variants-count">${prodCount} product${prodCount === 1 ? '' : 's'}</span>
+              </div>
+              <h3 class="catalog-card-title" title="${esc(c.name)}">${esc(c.name)}</h3>
+              <p class="catalog-card-slug" title="/${esc(c.slug)}">/${esc(c.slug)}</p>
+              ${c.description ? `<p class="catalog-card-desc" title="${esc(c.description)}">${esc(c.description)}</p>` : ''}
+            </div>
+          </div>
+          <div class="catalog-card-actions">
+            <div class="catalog-card-reorder-group">
+              ${index > 0 ? `
+                <button type="button" class="btn-card-action btn-card-move" data-collection-move="${index}" data-delta="-1" title="Move up" aria-label="Move up">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="18 15 12 9 6 15"></polyline>
+                  </svg>
+                </button>
+              ` : ''}
+              ${index < visibleCollections.length - 1 ? `
+                <button type="button" class="btn-card-action btn-card-move" data-collection-move="${index}" data-delta="1" title="Move down" aria-label="Move down">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+              ` : ''}
+            </div>
+            <div class="catalog-card-btn-group">
+              <button type="button" class="btn-card-action btn-card-edit" data-edit-collection="${esc(c.id)}" title="Edit collection" aria-label="Edit collection">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                </svg>
+              </button>
+              <button type="button" class="btn-card-action btn-card-delete" data-delete-collection="${esc(c.id)}" title="Delete collection" aria-label="Delete collection">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                  <line x1="10" y1="11" x2="10" y2="17"></line>
+                  <line x1="14" y1="11" x2="14" y2="17"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </article>
+      `;
+    };
 
     shell(`
       <div class="catalog-header-bar">
@@ -1839,69 +1967,8 @@ export function mountCatalogSection(section, container, context) {
 
       <p class="catalog-hint-text">Deactivating a collection hides its products from customer catalog listings and checkout without deleting them.</p>
 
-      ${visibleCollections.length ? `<div class="catalog-grid">${visibleCollections.map((c, index) => {
-        const thumbUrl = c.image_url || '';
-        const prodCount = c.product_count !== undefined ? c.product_count : 0;
-        return `
-          <article class="catalog-card catalog-collection-card" data-collection-id="${esc(c.id)}">
-            <div class="catalog-card-body">
-              <div class="catalog-card-media-wrapper">
-                ${thumbUrl
-                  ? `<img src="${esc(thumbUrl)}" alt="${esc(c.name)}" class="catalog-card-thumb" loading="lazy" decoding="async">`
-                  : `<div class="catalog-card-thumb catalog-card-thumb-empty" title="No collection image">
-                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-                      </svg>
-                    </div>`
-                }
-              </div>
-              <div class="catalog-card-info">
-                <div class="catalog-card-top-row">
-                  <span class="catalog-status-badge ${c.is_active ? 'status-published' : 'status-archived'}">${c.is_active ? 'Active' : 'Inactive'}</span>
-                  <span class="catalog-variants-count">${prodCount} product${prodCount === 1 ? '' : 's'}</span>
-                </div>
-                <h3 class="catalog-card-title" title="${esc(c.name)}">${esc(c.name)}</h3>
-                <p class="catalog-card-slug" title="/${esc(c.slug)}">/${esc(c.slug)}</p>
-                ${c.description ? `<p class="catalog-card-desc" title="${esc(c.description)}">${esc(c.description)}</p>` : ''}
-              </div>
-            </div>
-            <div class="catalog-card-actions">
-              <div class="catalog-card-reorder-group">
-                ${index > 0 ? `
-                  <button type="button" class="btn-card-action btn-card-move" data-collection-move="${index}" data-delta="-1" title="Move up" aria-label="Move up">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="18 15 12 9 6 15"></polyline>
-                    </svg>
-                  </button>
-                ` : ''}
-                ${index < visibleCollections.length - 1 ? `
-                  <button type="button" class="btn-card-action btn-card-move" data-collection-move="${index}" data-delta="1" title="Move down" aria-label="Move down">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="6 9 12 15 18 9"></polyline>
-                    </svg>
-                  </button>
-                ` : ''}
-              </div>
-              <div class="catalog-card-btn-group">
-                <button type="button" class="btn-card-action btn-card-edit" data-edit-collection="${esc(c.id)}" title="Edit collection" aria-label="Edit collection">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                  </svg>
-                </button>
-                <button type="button" class="btn-card-action btn-card-delete" data-delete-collection="${esc(c.id)}" title="Delete collection" aria-label="Delete collection">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                    <line x1="10" y1="11" x2="10" y2="17"></line>
-                    <line x1="14" y1="11" x2="14" y2="17"></line>
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </article>
-        `;
-      }).join('')}</div>` : `<p class="catalog-empty-notice">No collections found.</p>`}
+      ${visibleCollections.length ? `<div class="catalog-grid" id="catalog-collections-grid">${collectionPager.visible().map((c, index) => renderCollectionCardHtml(c, index)).join('')}</div>` : `<p class="catalog-empty-notice">No collections found.</p>`}
+      <div id="catalog-collections-footer"></div>
       <div id="catalog-collection-editor"></div>
     `);
 
@@ -2016,31 +2083,76 @@ export function mountCatalogSection(section, container, context) {
     const searchInput = query('#catalog-collections-search');
     searchInput?.addEventListener('input', e => {
       collectionSearchText = e.target.value;
+      collectionShownCount = ADMIN_BATCH_SIZE;
       collectionList();
     });
     bind('#catalog-clear-col-search', () => {
       collectionSearchText = '';
+      collectionShownCount = ADMIN_BATCH_SIZE;
       collectionList();
     });
 
-    container.querySelectorAll('[data-edit-collection]').forEach(node => node.addEventListener('click', () => {
-      if (context.canLeave()) collectionEditor(collections.find(c => c.id === node.dataset.editCollection));
-    }));
+    const collectionsGrid = query('#catalog-collections-grid');
+    mediaMemoryGuard?.disconnect();
+    mediaMemoryGuard = createMediaMemoryGuard(collectionsGrid);
+    mediaMemoryGuard.observeAll(collectionsGrid);
 
-    container.querySelectorAll('[data-delete-collection]').forEach(node => node.addEventListener('click', () => {
-      const col = collections.find(c => c.id === node.dataset.deleteCollection);
-      if (col) confirmDeleteCollection(col);
-    }));
+    const updateCollectionsFooter = () => {
+      const footer = query('#catalog-collections-footer');
+      if (!footer) return;
+      footer.innerHTML = renderLoadMoreBar({
+        shown: collectionPager.shown(),
+        total: collectionPager.total(),
+        batchSize: ADMIN_BATCH_SIZE,
+        noun: 'collections',
+        buttonId: 'catalog-collections-load-more',
+        resetId: 'catalog-collections-collapse',
+        topId: 'catalog-collections-top',
+      });
+      bind('#catalog-collections-load-more', () => {
+        const prevCount = collectionPager.shown();
+        const added = collectionPager.loadMore();
+        collectionShownCount = collectionPager.shown();
+        if (collectionsGrid && added.length) {
+          const cardHost = document.createElement('div');
+          cardHost.innerHTML = added.map((c, offset) => renderCollectionCardHtml(c, prevCount + offset)).join('');
+          wireCollectionCards(cardHost);
+          collectionsGrid.append(...cardHost.children);
+          mediaMemoryGuard?.observeAll(collectionsGrid);
+        }
+        updateCollectionsFooter();
+      });
+      bind('#catalog-collections-collapse', () => {
+        collectionShownCount = ADMIN_BATCH_SIZE;
+        collectionList();
+        scrollToElementTop(container);
+      });
+      bind('#catalog-collections-top', () => scrollToElementTop(container));
+    };
 
-    container.querySelectorAll('[data-collection-move]').forEach(node => node.addEventListener('click', () => {
-      if (!context.canLeave()) return;
-      const reordered = [...collections];
-      const from = Number(node.dataset.collectionMove);
-      const to = from + Number(node.dataset.delta);
-      if (to < 0 || to >= reordered.length) return;
-      [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
-      action(() => api.reorderOwnerCollections(reordered.map(c => ({ id: c.id, expected_version: c.edit_version }))), collectionList);
-    }));
+    function wireCollectionCards(scopeEl) {
+      if (!scopeEl) return;
+      scopeEl.querySelectorAll('[data-edit-collection]').forEach(node => node.addEventListener('click', () => {
+        if (context.canLeave()) collectionEditor(collections.find(c => c.id === node.dataset.editCollection));
+      }));
+
+      scopeEl.querySelectorAll('[data-delete-collection]').forEach(node => node.addEventListener('click', () => {
+        const col = collections.find(c => c.id === node.dataset.deleteCollection);
+        if (col) confirmDeleteCollection(col);
+      }));
+
+      scopeEl.querySelectorAll('[data-collection-move]').forEach(node => node.addEventListener('click', () => {
+        if (!context.canLeave()) return;
+        const reordered = [...collections];
+        const from = Number(node.dataset.collectionMove);
+        const to = from + Number(node.dataset.delta);
+        if (to < 0 || to >= reordered.length) return;
+        [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+        action(() => api.reorderOwnerCollections(reordered.map(c => ({ id: c.id, expected_version: c.edit_version }))), collectionList);
+      }));
+    }
+    wireCollectionCards(collectionsGrid);
+    updateCollectionsFooter();
   }
 
   const confirmDeleteCollection = (col) => {
@@ -2440,15 +2552,22 @@ export function mountCatalogSection(section, container, context) {
     } finally { uploading = false; if (current() && section === 'media' && queue.every(item => item.state === 'accepted')) context.setDirty(posterDrafts.size > 0); }
   }
 
-  async function loadLibraryAssets() {
-    const params = { page: mediaLibraryPage, page_size: 10 };
+  async function loadLibraryAssets({ append = false } = {}) {
+    const params = { page: mediaLibraryPage, page_size: ADMIN_BATCH_SIZE };
     if (mediaSearch.trim()) params.q = mediaSearch.trim();
     if (mediaKind) params.kind = mediaKind;
     const data = await api.fetchOwnerMedia(params);
-    if (!current()) return;
-    libraryAssets = data.assets || [];
+    if (!current()) return [];
+    const incoming = data.assets || [];
     mediaLibraryTotal = data.total || 0;
-    libraryAssets.forEach(a => knownAssets.set(a.id, a));
+    incoming.forEach(a => knownAssets.set(a.id, a));
+    if (append) {
+      const { merged, added } = dedupeAppendById(libraryAssets, incoming);
+      libraryAssets = merged;
+      return added;
+    }
+    libraryAssets = incoming;
+    return incoming;
   }
 
   function formatBytes(bytes) {
@@ -2566,6 +2685,7 @@ export function mountCatalogSection(section, container, context) {
       }
       renderQueue();
       processQueue(async () => {
+        mediaLibraryPage = 1;
         await loadLibraryAssets();
         renderLibraryCards();
       });
@@ -2615,11 +2735,131 @@ export function mountCatalogSection(section, container, context) {
     }
   }
 
+  function renderMediaRowHtml(asset) {
+    const isEditing = editingAssetId === asset.id;
+    const isEditingPoster = posterEditingAssetId === asset.id;
+    const usageInfo = getMediaUsageInfo(asset);
+    const isVideo = asset.kind === 'video';
+    const ext = asset.original_name.split('.').pop()?.toUpperCase() || (isVideo ? 'MP4' : 'IMAGE');
+    const sizeStr = formatBytes(asset.byte_size);
+    const dimsStr = `${asset.width} × ${asset.height}`;
+
+    return `
+      <article class="media-row is-clickable az-virtual-row" data-library-asset="${asset.id}" tabindex="0" role="link" aria-label="Inspect ${esc(asset.original_name)}">
+        <!-- Preview -->
+        <div class="media-cell-preview">
+          ${renderMediaThumbnail(asset)}
+        </div>
+
+        <!-- File Name & Details -->
+        <div class="media-cell-details">
+          ${isEditing ? `
+            <div class="media-name-edit">
+              <input type="text" class="media-rename-input" id="rename-input-${asset.id}" value="${esc(editingName)}" maxlength="200" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-icon-only btn-save-name" data-save-rename="${asset.id}" title="Save file name (Enter)" aria-label="Save name">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </button>
+              <button type="button" class="btn btn-secondary btn-icon-only btn-cancel-name" data-cancel-rename title="Cancel (Esc)" aria-label="Cancel rename">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+              </button>
+            </div>
+          ` : `
+            <div class="media-name-view">
+              <span class="media-name-text" title="${esc(asset.original_name)}">${esc(asset.original_name)}</span>
+              <button type="button" class="btn-edit-icon" data-start-rename="${asset.id}" title="Rename file" aria-label="Rename file">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                </svg>
+              </button>
+            </div>
+          `}
+          <div class="media-mobile-meta">
+            <span>${dimsStr} · ${sizeStr} · ${ext}</span>
+          </div>
+        </div>
+
+        <!-- Format & Dimensions (Desktop) -->
+        <div class="media-cell-meta">
+          <span class="media-meta-dim">${dimsStr}</span>
+          <span class="media-meta-format">${sizeStr} · ${ext}</span>
+        </div>
+
+        <!-- Usage Status -->
+        <div class="media-cell-usage">
+          <span class="media-usage-badge ${usageInfo.isUsed ? 'is-used' : 'is-unused'}" title="${esc(usageInfo.tooltip)}">
+            ${usageInfo.label}
+          </span>
+        </div>
+
+        <!-- Actions -->
+        <div class="media-cell-actions">
+          <button type="button" class="btn btn-secondary btn-icon-only btn-row-action" data-frame-asset="${asset.id}" title="Adjust framing & focal point" aria-label="Adjust framing & focal point">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="22" y1="12" x2="18" y2="12"></line>
+              <line x1="6" y1="12" x2="2" y2="12"></line>
+              <line x1="12" y1="6" x2="12" y2="2"></line>
+              <line x1="12" y1="22" x2="12" y2="18"></line>
+            </svg>
+          </button>
+
+          <button type="button" class="btn btn-secondary btn-icon-only btn-row-action" data-start-rename="${asset.id}" title="Rename file" aria-label="Rename file">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+            </svg>
+          </button>
+
+          ${isVideo ? `
+            <button type="button" class="btn btn-secondary btn-icon-only btn-row-action ${isEditingPoster ? 'is-active' : ''}" data-toggle-poster="${asset.id}" title="${asset.poster_id ? 'Change video poster' : 'Choose video poster'}" aria-label="Video poster">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+            </button>
+          ` : ''}
+
+          ${usageInfo.isUsed ? `
+            <button type="button" class="btn btn-secondary btn-icon-only btn-row-action is-disabled" disabled title="Cannot delete: file is in use" aria-label="Cannot delete file in use">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              </svg>
+            </button>
+          ` : `
+            <button type="button" class="btn btn-secondary btn-icon-only btn-row-action btn-action-delete" data-delete-asset="${asset.id}" title="Delete unused file" aria-label="Delete unused file">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              </svg>
+            </button>
+          `}
+        </div>
+
+        ${isEditingPoster ? `
+          <div class="media-poster-row">
+            <div class="media-poster-label" style="min-width: 240px;">
+              <span>Poster image:</span>
+              ${mediaPickerControl({ name: 'poster_id', kind: 'image', selectedId: (posterDrafts.has(asset.id) ? posterDrafts.get(asset.id) : asset.poster_id) || '', placeholder: 'Select poster image…', title: 'Select Video Poster Image' })}
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" class="btn btn-primary btn-sm" data-save-poster="${asset.id}">Save</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-cancel-poster>Cancel</button>
+            </div>
+          </div>
+        ` : ''}
+      </article>
+    `;
+  }
+
   function renderLibraryCards() {
     const node = query('#catalog-library-cards');
     if (!node || !current()) return;
 
-    const totalPages = Math.max(1, Math.ceil(mediaLibraryTotal / 10));
+    mediaMemoryGuard?.disconnect();
+    mediaMemoryGuard = null;
 
     if (libraryAssets.length === 0) {
       node.innerHTML = `
@@ -2644,124 +2884,7 @@ export function mountCatalogSection(section, container, context) {
       return;
     }
 
-    const rowsHtml = libraryAssets.map(asset => {
-      const isEditing = editingAssetId === asset.id;
-      const isEditingPoster = posterEditingAssetId === asset.id;
-      const usageInfo = getMediaUsageInfo(asset);
-      const isVideo = asset.kind === 'video';
-      const ext = asset.original_name.split('.').pop()?.toUpperCase() || (isVideo ? 'MP4' : 'IMAGE');
-      const sizeStr = formatBytes(asset.byte_size);
-      const dimsStr = `${asset.width} × ${asset.height}`;
-
-      return `
-        <article class="media-row is-clickable" data-library-asset="${asset.id}" tabindex="0" role="link" aria-label="Inspect ${esc(asset.original_name)}">
-          <!-- Preview -->
-          <div class="media-cell-preview">
-            ${renderMediaThumbnail(asset)}
-          </div>
-
-          <!-- File Name & Details -->
-          <div class="media-cell-details">
-            ${isEditing ? `
-              <div class="media-name-edit">
-                <input type="text" class="media-rename-input" id="rename-input-${asset.id}" value="${esc(editingName)}" maxlength="200" autocomplete="off" />
-                <button type="button" class="btn btn-secondary btn-icon-only btn-save-name" data-save-rename="${asset.id}" title="Save file name (Enter)" aria-label="Save name">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                </button>
-                <button type="button" class="btn btn-secondary btn-icon-only btn-cancel-name" data-cancel-rename title="Cancel (Esc)" aria-label="Cancel rename">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                </button>
-              </div>
-            ` : `
-              <div class="media-name-view">
-                <span class="media-name-text" title="${esc(asset.original_name)}">${esc(asset.original_name)}</span>
-                <button type="button" class="btn-edit-icon" data-start-rename="${asset.id}" title="Rename file" aria-label="Rename file">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                  </svg>
-                </button>
-              </div>
-            `}
-            <div class="media-mobile-meta">
-              <span>${dimsStr} · ${sizeStr} · ${ext}</span>
-            </div>
-          </div>
-
-          <!-- Format & Dimensions (Desktop) -->
-          <div class="media-cell-meta">
-            <span class="media-meta-dim">${dimsStr}</span>
-            <span class="media-meta-format">${sizeStr} · ${ext}</span>
-          </div>
-
-          <!-- Usage Status -->
-          <div class="media-cell-usage">
-            <span class="media-usage-badge ${usageInfo.isUsed ? 'is-used' : 'is-unused'}" title="${esc(usageInfo.tooltip)}">
-              ${usageInfo.label}
-            </span>
-          </div>
-
-          <!-- Actions -->
-          <div class="media-cell-actions">
-            <button type="button" class="btn btn-secondary btn-icon-only btn-row-action" data-frame-asset="${asset.id}" title="Adjust framing & focal point" aria-label="Adjust framing & focal point">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="22" y1="12" x2="18" y2="12"></line>
-                <line x1="6" y1="12" x2="2" y2="12"></line>
-                <line x1="12" y1="6" x2="12" y2="2"></line>
-                <line x1="12" y1="22" x2="12" y2="18"></line>
-              </svg>
-            </button>
-
-            <button type="button" class="btn btn-secondary btn-icon-only btn-row-action" data-start-rename="${asset.id}" title="Rename file" aria-label="Rename file">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-              </svg>
-            </button>
-
-            ${isVideo ? `
-              <button type="button" class="btn btn-secondary btn-icon-only btn-row-action ${isEditingPoster ? 'is-active' : ''}" data-toggle-poster="${asset.id}" title="${asset.poster_id ? 'Change video poster' : 'Choose video poster'}" aria-label="Video poster">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                  <polyline points="21 15 16 10 5 21"></polyline>
-                </svg>
-              </button>
-            ` : ''}
-
-            ${usageInfo.isUsed ? `
-              <button type="button" class="btn btn-secondary btn-icon-only btn-row-action is-disabled" disabled title="Cannot delete: file is in use" aria-label="Cannot delete file in use">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                </svg>
-              </button>
-            ` : `
-              <button type="button" class="btn btn-secondary btn-icon-only btn-row-action btn-action-delete" data-delete-asset="${asset.id}" title="Delete unused file" aria-label="Delete unused file">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                </svg>
-              </button>
-            `}
-          </div>
-
-          ${isEditingPoster ? `
-            <div class="media-poster-row">
-              <div class="media-poster-label" style="min-width: 240px;">
-                <span>Poster image:</span>
-                ${mediaPickerControl({ name: 'poster_id', kind: 'image', selectedId: (posterDrafts.has(asset.id) ? posterDrafts.get(asset.id) : asset.poster_id) || '', placeholder: 'Select poster image…', title: 'Select Video Poster Image' })}
-              </div>
-              <div style="display: flex; gap: 8px;">
-                <button type="button" class="btn btn-primary btn-sm" data-save-poster="${asset.id}">Save</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-cancel-poster>Cancel</button>
-              </div>
-            </div>
-          ` : ''}
-        </article>
-      `;
-    }).join('');
+    const rowsHtml = libraryAssets.map(renderMediaRowHtml).join('');
 
     node.innerHTML = `
       <div class="media-table-wrap">
@@ -2774,43 +2897,74 @@ export function mountCatalogSection(section, container, context) {
           <span style="text-align: right;">Actions</span>
         </div>
 
-        <div class="media-table-body">
+        <div class="media-table-body" id="catalog-media-table-body">
           ${rowsHtml}
         </div>
 
-        <!-- Pagination Bar -->
-        <div class="media-pagination-bar">
-          <button type="button" class="btn btn-secondary btn-icon-only" id="catalog-media-prev" ${mediaLibraryPage === 1 ? 'disabled' : ''} title="Previous page" aria-label="Previous page">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
-          </button>
-          <span class="media-page-indicator">Page <strong>${mediaLibraryPage}</strong> of <strong>${totalPages}</strong> · <span class="media-total-count">${mediaLibraryTotal} file${mediaLibraryTotal === 1 ? '' : 's'}</span></span>
-          <button type="button" class="btn btn-secondary btn-icon-only" id="catalog-media-next" ${mediaLibraryPage >= totalPages ? 'disabled' : ''} title="Next page" aria-label="Next page">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
-          </button>
-        </div>
+        <div id="catalog-media-footer"></div>
       </div>
     `;
     wireMediaPickers(node);
 
-    // Wire pagination
-    bind('#catalog-media-prev', () => {
-      if (mediaLibraryPage > 1 && context.canLeave()) {
-        mediaLibraryPage--;
-        action(loadLibraryAssets, renderLibraryCards);
-      }
-    });
+    const bodyEl = query('#catalog-media-table-body');
+    mediaMemoryGuard = createMediaMemoryGuard(bodyEl);
+    mediaMemoryGuard.observeAll(bodyEl);
 
-    bind('#catalog-media-next', () => {
-      if (mediaLibraryPage < totalPages && context.canLeave()) {
-        mediaLibraryPage++;
-        action(loadLibraryAssets, renderLibraryCards);
-      }
-    });
+    const updateMediaFooter = () => {
+      const footer = query('#catalog-media-footer');
+      if (!footer) return;
+      footer.innerHTML = renderLoadMoreBar({
+        shown: libraryAssets.length,
+        total: mediaLibraryTotal,
+        batchSize: ADMIN_BATCH_SIZE,
+        loading: mediaLibraryLoadingMore,
+        noun: 'files',
+        buttonId: 'catalog-media-load-more',
+        resetId: 'catalog-media-collapse',
+        topId: 'catalog-media-top',
+      });
 
-    // Wire rename start
-    node.querySelectorAll('[data-start-rename]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.startRename;
+      bind('#catalog-media-load-more', async () => {
+        if (mediaLibraryLoadingMore || libraryAssets.length >= mediaLibraryTotal || !context.canLeave()) return;
+        mediaLibraryLoadingMore = true;
+        updateMediaFooter();
+        try {
+          mediaLibraryPage += 1;
+          const added = await loadLibraryAssets({ append: true });
+          if (!current()) return;
+          if (bodyEl && added.length) {
+            bodyEl.insertAdjacentHTML('beforeend', added.map(renderMediaRowHtml).join(''));
+            wireMediaPickers(bodyEl);
+            mediaMemoryGuard?.observeAll(bodyEl);
+          }
+        } catch (err) {
+          mediaLibraryPage = Math.max(1, mediaLibraryPage - 1);
+          status(catalogError(err), true);
+        } finally {
+          mediaLibraryLoadingMore = false;
+          if (current()) updateMediaFooter();
+        }
+      });
+
+      bind('#catalog-media-collapse', async () => {
+        if (!context.canLeave()) return;
+        mediaLibraryPage = 1;
+        await action(() => loadLibraryAssets({ append: false }), () => {
+          renderLibraryCards();
+          scrollToElementTop(container);
+        });
+      });
+
+      bind('#catalog-media-top', () => scrollToElementTop(container));
+    };
+
+    updateMediaFooter();
+
+    // Delegated actions on #catalog-media-table-body (survives append-only Load More)
+    bodyEl?.addEventListener('click', event => {
+      const startRenameBtn = event.target?.closest?.('[data-start-rename]');
+      if (startRenameBtn) {
+        const id = startRenameBtn.dataset.startRename;
         const asset = libraryAssets.find(a => a.id === id);
         if (!asset) return;
         editingAssetId = id;
@@ -2823,28 +2977,12 @@ export function mountCatalogSection(section, container, context) {
           if (dotIndex > 0) input.setSelectionRange(0, dotIndex);
           else input.select();
         }
-      });
-    });
+        return;
+      }
 
-    // Wire rename input key events
-    if (editingAssetId) {
-      const input = query(`#rename-input-${editingAssetId}`);
-      input?.addEventListener('keydown', e => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          query(`[data-save-rename="${editingAssetId}"]`)?.click();
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          editingAssetId = null;
-          renderLibraryCards();
-        }
-      });
-    }
-
-    // Wire rename save
-    node.querySelectorAll('[data-save-rename]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.saveRename;
+      const saveRenameBtn = event.target?.closest?.('[data-save-rename]');
+      if (saveRenameBtn) {
+        const id = saveRenameBtn.dataset.saveRename;
         const asset = libraryAssets.find(a => a.id === id);
         if (!asset) return;
         const input = query(`#rename-input-${id}`);
@@ -2868,51 +3006,29 @@ export function mountCatalogSection(section, container, context) {
             status(`Renamed to "${updated.original_name}".`);
           }
         );
-      });
-    });
+        return;
+      }
 
-    // Wire rename cancel
-    node.querySelectorAll('[data-cancel-rename]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      if (event.target?.closest?.('[data-cancel-rename]')) {
         editingAssetId = null;
         renderLibraryCards();
-      });
-    });
+        return;
+      }
 
-    // Wire row click to open Media Detail Page (skip interactive buttons/inputs)
-    node.querySelectorAll('.media-row[data-library-asset]').forEach(row => {
-      const assetId = row.getAttribute('data-library-asset');
-      if (!assetId) return;
-      const openAsset = () => context.onOpenMediaDetail?.(assetId);
-      row.addEventListener('click', event => {
-        if (event.target?.closest?.('button, input, select, a, .media-name-edit, .media-poster-editor')) return;
-        openAsset();
-      });
-      row.addEventListener('keydown', event => {
-        if (event.target !== row) return;
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          openAsset();
-        }
-      });
-    });
-
-    // Wire poster toggle
-    node.querySelectorAll('[data-toggle-poster]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.togglePoster;
+      const togglePosterBtn = event.target?.closest?.('[data-toggle-poster]');
+      if (togglePosterBtn) {
+        const id = togglePosterBtn.dataset.togglePoster;
         posterEditingAssetId = posterEditingAssetId === id ? null : id;
         renderLibraryCards();
-      });
-    });
+        return;
+      }
 
-    // Wire poster save
-    node.querySelectorAll('[data-save-poster]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.savePoster;
+      const savePosterBtn = event.target?.closest?.('[data-save-poster]');
+      if (savePosterBtn) {
+        const id = savePosterBtn.dataset.savePoster;
         const asset = libraryAssets.find(a => a.id === id);
         if (!asset) return;
-        const card = btn.closest('[data-library-asset]');
+        const card = savePosterBtn.closest('[data-library-asset]');
         const posterId = card?.querySelector('[name="poster_id"]')?.value || null;
         action(
           () => api.saveMediaPoster(asset.id, { expected_version: asset.edit_version, poster_id: posterId }),
@@ -2921,26 +3037,22 @@ export function mountCatalogSection(section, container, context) {
             posterEditingAssetId = null;
             asset.poster_id = updated.poster_id;
             asset.edit_version = updated.edit_version;
-            await loadLibraryAssets();
             renderLibraryCards();
             status('Video poster saved.');
           }
         );
-      });
-    });
+        return;
+      }
 
-    // Wire poster cancel
-    node.querySelectorAll('[data-cancel-poster]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      if (event.target?.closest?.('[data-cancel-poster]')) {
         posterEditingAssetId = null;
         renderLibraryCards();
-      });
-    });
+        return;
+      }
 
-    // Wire framing
-    node.querySelectorAll('[data-frame-asset]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const asset = libraryAssets.find(a => a.id === btn.dataset.frameAsset);
+      const frameBtn = event.target?.closest?.('[data-frame-asset]');
+      if (frameBtn) {
+        const asset = libraryAssets.find(a => a.id === frameBtn.dataset.frameAsset);
         if (!asset || !asset.url) return;
         const isWidescreen = asset.kind === 'video' || (asset.width && asset.height && asset.width > asset.height * 1.15);
         const isSquare = !isWidescreen && asset.width && asset.height && Math.abs(asset.width - asset.height) / Math.max(asset.width, asset.height) < 0.08;
@@ -2972,13 +3084,12 @@ export function mountCatalogSection(section, container, context) {
             }
           }
         });
-      });
-    });
+        return;
+      }
 
-    // Wire delete
-    node.querySelectorAll('[data-delete-asset]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const asset = libraryAssets.find(a => a.id === btn.dataset.deleteAsset);
+      const delBtn = event.target?.closest?.('[data-delete-asset]');
+      if (delBtn) {
+        const asset = libraryAssets.find(a => a.id === delBtn.dataset.deleteAsset);
         if (!asset) return;
         if (!window.confirm(`Delete "${asset.original_name}"? Attached files cannot be deleted.`)) return;
         action(
@@ -2986,17 +3097,50 @@ export function mountCatalogSection(section, container, context) {
           async () => {
             knownAssets.delete(asset.id);
             posterDrafts.delete(asset.id);
-            await loadLibraryAssets();
-            if (libraryAssets.length === 0 && mediaLibraryPage > 1) {
-              mediaLibraryPage--;
+            libraryAssets = libraryAssets.filter(a => a.id !== asset.id);
+            mediaLibraryTotal = Math.max(0, mediaLibraryTotal - 1);
+            if (libraryAssets.length === 0 && mediaLibraryTotal > 0) {
+              mediaLibraryPage = 1;
               await loadLibraryAssets();
             }
             renderLibraryCards();
             status('Unused file deleted.');
           }
         );
-      });
+        return;
+      }
+
+      const row = event.target?.closest?.('.media-row[data-library-asset]');
+      if (row && !event.target?.closest?.('button, input, select, a, .media-name-edit, .media-poster-editor')) {
+        const assetId = row.getAttribute('data-library-asset');
+        if (assetId) context.onOpenMediaDetail?.(assetId);
+      }
     });
+
+    bodyEl?.addEventListener('keydown', event => {
+      const row = event.target?.closest?.('.media-row[data-library-asset]');
+      if (!row || event.target !== row) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        const assetId = row.getAttribute('data-library-asset');
+        if (assetId) context.onOpenMediaDetail?.(assetId);
+      }
+    });
+
+    // Wire rename input key events
+    if (editingAssetId) {
+      const input = query(`#rename-input-${editingAssetId}`);
+      input?.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          query(`[data-save-rename="${editingAssetId}"]`)?.click();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          editingAssetId = null;
+          renderLibraryCards();
+        }
+      });
+    }
   }
 
   async function heroPlaylist() {
@@ -3461,5 +3605,5 @@ export function mountCatalogSection(section, container, context) {
   }
 
   const ready = section === 'products' ? startProductsSection() : section === 'collections' ? collectionList() : section === 'hero' ? heroPlaylist() : mediaLibrary();
-  return { ready, destroy() { alive = false; stockViews.forEach(v => v.destroy()); controllers.forEach(c => c.abort()); } };
+  return { ready, destroy() { alive = false; mediaMemoryGuard?.disconnect(); stockViews.forEach(v => v.destroy()); controllers.forEach(c => c.abort()); } };
 }

@@ -63,15 +63,14 @@ test('holds paginate with private order links, legacy explanations and empty sta
   const view = mountStockHolds(host,'sample-link', initial);
   assert.match(host.innerHTML,/legacy reconciliation required/);
   assert.equal(host.querySelector('a').href,'/admin/orders/sample-order');
-  assert.equal(host.querySelector('[data-holds-prev]').disabled,true);
+  assert.ok(host.querySelector('[data-holds-load-more]'));
+  assert.equal(host.querySelector('[data-holds-load-more]').disabled,false);
   host.querySelector('[data-holds-refresh]').click(); await flush();
-  assert.equal(host.querySelector('[data-holds-prev]').disabled,true);
-  assert.equal(host.querySelector('[data-holds-next]').disabled,false);
+  assert.equal(host.querySelector('[data-holds-load-more]').disabled,false);
   assert.match(host.querySelector('[role="status"]').textContent,/offline/);
   failed = false;
-  host.querySelector('[data-holds-next]').click(); await flush();
-  assert.match(calls.at(-1),/page=2/); assert.match(host.innerHTML,/No active holds/);
-  assert.equal(host.querySelector('[data-holds-next]').disabled,true);
+  host.querySelector('[data-holds-load-more]').click(); await flush();
+  assert.match(calls.at(-1),/page=2/);
   view.destroy();
 });
 

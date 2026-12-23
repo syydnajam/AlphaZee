@@ -6,6 +6,12 @@ import { adminPath } from '../../utils/adminRouting.js';
 import { formatPkr } from '../../utils/money.js';
 import { fmtDateText, fmtPhoneText } from '../../utils/adminFormat.js';
 import { escapeHtml } from '../../utils/dom.js';
+import {
+  ADMIN_BATCH_SIZE,
+  dedupeAppendById,
+  renderLoadMoreBar,
+  scrollToElementTop,
+} from '../../utils/adminLoadMore.js';
 
 function formatDateTime(iso) {
   return fmtDateText(iso);
@@ -62,9 +68,10 @@ export function mountCustomersDirectory(container, { isCurrent, onOpenOrder: _on
     tag: '',
     availableTags: [],
     page: 1,
-    pageSize: 25,
+    pageSize: ADMIN_BATCH_SIZE,
     items: [],
     total: 0,
+    loadingMore: false,
     kpis: {
       total_customers: 0,
       repeat_customers: 0,
@@ -143,30 +150,158 @@ export function mountCustomersDirectory(container, { isCurrent, onOpenOrder: _on
     }
   }
 
-  async function loadCustomers() {
+  async function loadCustomers({ append = false } = {}) {
     const seq = ++listReqSeq;
-    state.loadingList = true;
-    state.error = null;
-    render();
+    if (append) {
+      state.loadingMore = true;
+      updateFooterOnly();
+    } else {
+      state.page = 1;
+      state.loadingList = true;
+      state.error = null;
+      render();
+    }
     try {
-      const res = await fetchAdminCustomers(queryParamsFromFilter());
+      const targetPage = append ? state.page + 1 : 1;
+      const res = await fetchAdminCustomers({ ...queryParamsFromFilter(), page: targetPage, pageSize: ADMIN_BATCH_SIZE });
       if (!isCurrent() || seq !== listReqSeq) return;
-      state.items = Array.isArray(res?.items) ? res.items : [];
+      const incoming = Array.isArray(res?.items) ? res.items : [];
       state.total = Number(res?.total || 0);
       if (res?.kpis) state.kpis = res.kpis;
-      state.loadingList = false;
-      render();
+      if (append) {
+        state.page = targetPage;
+        const { merged, added } = dedupeAppendById(state.items, incoming);
+        state.items = merged;
+        state.loadingMore = false;
+        const tbody = container.querySelector('#cust-table-body');
+        if (tbody && added.length) {
+          const rowHost = document.createElement('tbody');
+          rowHost.innerHTML = added.map(renderCustomerRowHtml).join('');
+          wireCustomerRows(rowHost);
+          tbody.append(...rowHost.children);
+        }
+        updateFooterOnly();
+      } else {
+        state.items = incoming;
+        state.loadingList = false;
+        render();
+      }
     } catch (err) {
       if (!isCurrent() || seq !== listReqSeq) return;
       state.loadingList = false;
-      state.error = err?.message || 'Failed to load customers.';
-      render();
+      state.loadingMore = false;
+      if (!append) {
+        state.error = err?.message || 'Failed to load customers.';
+        render();
+      } else {
+        showAlert?.(err?.message || 'Failed to load more customers.');
+        updateFooterOnly();
+      }
     }
+  }
+
+  function renderCustomerRowHtml(c) {
+    const rel = formatReliability(c);
+    const relClass = rel.pct === null ? '' : (rel.pct >= 85 ? 'is-good' : (rel.pct >= 60 ? 'is-warn' : 'is-bad'));
+    return `
+      <tr class="cust-row is-clickable az-virtual-row" data-customer-id="${escapeHtml(c.id)}" role="button" tabindex="0">
+        <td>
+          <div class="cust-name">${escapeHtml(c.full_name)}</div>
+          <div class="cust-sub">${c.email ? escapeHtml(c.email) : `Last: ${formatDateTime(c.last_order_at)}`}</div>
+        </td>
+        <td>
+          <div class="cust-phone">${escapeHtml(fmtPhoneText(c.phone))}</div>
+          <div class="cust-sub">${escapeHtml(c.city || '—')} ${zoneBadgeHtml(c.city_zone)}</div>
+        </td>
+        <td class="cust-num">
+          <strong>${c.order_count}</strong>
+          ${c.rto_count > 0 ? `<span class="cust-rto-tag">${c.rto_count} RTO</span>` : ''}
+        </td>
+        <td class="cust-num">
+          <span class="cust-reliability-pill ${relClass}" data-tooltip="Delivery reliability">${escapeHtml(rel.label)}</span>
+        </td>
+        <td class="cust-num">${formatPkr(c.total_spent_minor)}</td>
+        <td>
+          ${riskBadgeHtml(c.risk_flag)}
+          ${c.cod_blocked ? '<span class="cust-badge is-watchlist" style="margin-left:4px;">COD Blocked</span>' : ''}
+        </td>
+        <td>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="cust-icon-btn cust-copy-phone-btn" data-copy-phone="${escapeHtml(c.phone)}" data-tooltip="Copy mobile number" title="Copy phone" aria-label="Copy mobile number for ${escapeHtml(c.full_name)}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+            <a class="cust-icon-btn cust-wa-link" href="${escapeHtml(formatWhatsAppUrl(c.phone))}" target="_blank" rel="noopener noreferrer" data-tooltip="Message on WhatsApp" title="WhatsApp" aria-label="Message ${escapeHtml(c.full_name)} on WhatsApp">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+            </a>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
+  function wireCustomerRows(scopeEl) {
+    scopeEl.querySelectorAll('.cust-row').forEach(row => {
+      const open = () => {
+        const id = row.dataset.customerId;
+        if (id) openCustomer(id);
+      };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          open();
+        }
+      });
+    });
+
+    scopeEl.querySelectorAll('.cust-copy-phone-btn').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const phone = btn.dataset.copyPhone;
+        if (!phone) return;
+        try {
+          await navigator.clipboard.writeText(phone);
+          showAlert?.(`Copied ${phone}`);
+        } catch {
+          showAlert?.(phone);
+        }
+      });
+    });
+
+    scopeEl.querySelectorAll('.cust-wa-link').forEach(link => {
+      link.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+    });
+  }
+
+  function updateFooterOnly() {
+    const footer = container.querySelector('#cust-load-more-footer');
+    if (!footer) return;
+    footer.innerHTML = renderLoadMoreBar({
+      shown: state.items.length,
+      total: state.total,
+      batchSize: ADMIN_BATCH_SIZE,
+      loading: state.loadingMore,
+      noun: 'customers',
+      buttonId: 'cust-load-more-btn',
+      resetId: 'cust-collapse-btn',
+      topId: 'cust-top-btn',
+    });
+    footer.querySelector('#cust-load-more-btn')?.addEventListener('click', () => {
+      if (!state.loadingMore && state.items.length < state.total) {
+        loadCustomers({ append: true });
+      }
+    });
+    footer.querySelector('#cust-collapse-btn')?.addEventListener('click', () => {
+      loadCustomers({ append: false });
+      scrollToElementTop(container);
+    });
+    footer.querySelector('#cust-top-btn')?.addEventListener('click', () => scrollToElementTop(container));
   }
 
   function render() {
     if (!isCurrent()) return;
-    const totalPages = Math.max(1, Math.ceil(state.total / state.pageSize));
     const k = state.kpis;
     const activeSearch = container.querySelector('#cust-search-input');
     const searchHadFocus = activeSearch && document.activeElement === activeSearch;
@@ -205,45 +340,8 @@ export function mountCustomersDirectory(container, { isCurrent, onOpenOrder: _on
                 <th>Actions</th>
               </tr>
             </thead>
-            <tbody>
-              ${state.items.map(c => {
-                const rel = formatReliability(c);
-                const relClass = rel.pct === null ? '' : (rel.pct >= 85 ? 'is-good' : (rel.pct >= 60 ? 'is-warn' : 'is-bad'));
-                return `
-                  <tr class="cust-row is-clickable" data-customer-id="${escapeHtml(c.id)}" role="button" tabindex="0">
-                    <td>
-                      <div class="cust-name">${escapeHtml(c.full_name)}</div>
-                      <div class="cust-sub">${c.email ? escapeHtml(c.email) : `Last: ${formatDateTime(c.last_order_at)}`}</div>
-                    </td>
-                    <td>
-                      <div class="cust-phone">${escapeHtml(fmtPhoneText(c.phone))}</div>
-                      <div class="cust-sub">${escapeHtml(c.city || '—')} ${zoneBadgeHtml(c.city_zone)}</div>
-                    </td>
-                    <td class="cust-num">
-                      <strong>${c.order_count}</strong>
-                      ${c.rto_count > 0 ? `<span class="cust-rto-tag">${c.rto_count} RTO</span>` : ''}
-                    </td>
-                    <td class="cust-num">
-                      <span class="cust-reliability-pill ${relClass}" data-tooltip="Delivery reliability">${escapeHtml(rel.label)}</span>
-                    </td>
-                    <td class="cust-num">${formatPkr(c.total_spent_minor)}</td>
-                    <td>
-                      ${riskBadgeHtml(c.risk_flag)}
-                      ${c.cod_blocked ? '<span class="cust-badge is-watchlist" style="margin-left:4px;">COD Blocked</span>' : ''}
-                    </td>
-                    <td>
-                      <div style="display:flex;align-items:center;gap:6px;">
-                        <button type="button" class="cust-icon-btn cust-copy-phone-btn" data-copy-phone="${escapeHtml(c.phone)}" data-tooltip="Copy mobile number" title="Copy phone" aria-label="Copy mobile number for ${escapeHtml(c.full_name)}">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        </button>
-                        <a class="cust-icon-btn cust-wa-link" href="${escapeHtml(formatWhatsAppUrl(c.phone))}" target="_blank" rel="noopener noreferrer" data-tooltip="Message on WhatsApp" title="WhatsApp" aria-label="Message ${escapeHtml(c.full_name)} on WhatsApp">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-                        </a>
-                      </div>
-                    </td>
-                  </tr>
-                `;
-              }).join('')}
+            <tbody id="cust-table-body">
+              ${state.items.map(renderCustomerRowHtml).join('')}
             </tbody>
           </table>
         </div>
@@ -293,18 +391,7 @@ export function mountCustomersDirectory(container, { isCurrent, onOpenOrder: _on
 
         <div class="cust-list-pane">
           ${listBody}
-          <div class="cust-pagination">
-            <span>Showing ${state.items.length} of ${state.total}</span>
-            <div style="display:flex;gap:6px;">
-              <button type="button" class="cust-icon-btn" id="cust-prev-page" ${state.page <= 1 ? 'disabled' : ''} data-tooltip="Previous page" title="Previous page" aria-label="Previous page">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-              </button>
-              <span style="font-size:0.75rem;align-self:center;">${state.page} / ${totalPages}</span>
-              <button type="button" class="cust-icon-btn" id="cust-next-page" ${state.page >= totalPages ? 'disabled' : ''} data-tooltip="Next page" title="Next page" aria-label="Next page">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-            </div>
-          </div>
+          <div id="cust-load-more-footer"></div>
         </div>
       </div>
     `;
@@ -362,52 +449,8 @@ export function mountCustomersDirectory(container, { isCurrent, onOpenOrder: _on
       loadCustomers();
     });
 
-    container.querySelectorAll('.cust-row').forEach(row => {
-      const open = () => {
-        const id = row.dataset.customerId;
-        if (id) openCustomer(id);
-      };
-      row.addEventListener('click', open);
-      row.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          open();
-        }
-      });
-    });
-
-    container.querySelectorAll('.cust-copy-phone-btn').forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const phone = btn.dataset.copyPhone;
-        if (!phone) return;
-        try {
-          await navigator.clipboard.writeText(phone);
-          showAlert?.(`Copied ${phone}`);
-        } catch {
-          showAlert?.(phone);
-        }
-      });
-    });
-
-    container.querySelectorAll('.cust-wa-link').forEach(link => {
-      link.addEventListener('click', (e) => {
-        e.stopPropagation();
-      });
-    });
-
-    container.querySelector('#cust-prev-page')?.addEventListener('click', () => {
-      if (state.page > 1) {
-        state.page -= 1;
-        loadCustomers();
-      }
-    });
-    container.querySelector('#cust-next-page')?.addEventListener('click', () => {
-      if (state.page < totalPages) {
-        state.page += 1;
-        loadCustomers();
-      }
-    });
+    wireCustomerRows(container);
+    updateFooterOnly();
   }
 
   loadTags();

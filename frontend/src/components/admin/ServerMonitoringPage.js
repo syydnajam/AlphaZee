@@ -10,6 +10,12 @@ import {
   flushServerCaches,
 } from '../../utils/api.js';
 import { azPageHeader, azSectionCard, azStatusBadge } from './AdminKit.js';
+import {
+  ADMIN_BATCH_SIZE,
+  dedupeAppendById,
+  renderLoadMoreBar,
+  scrollToElementTop,
+} from '../../utils/adminLoadMore.js';
 
 function fmtBytes(bytes) {
   const n = Number(bytes) || 0;
@@ -119,6 +125,9 @@ export function mountServerMonitoringPage(
 
   const current = () => alive && isCurrent();
 
+  let trashPage = 1;
+  let trashLoadingMore = false;
+
   async function load({ silent = false } = {}) {
     if (!silent) {
       loading = !data;
@@ -126,9 +135,11 @@ export function mountServerMonitoringPage(
       render();
     }
     try {
+      const targetSize = silent ? Math.max(ADMIN_BATCH_SIZE, (trash.items || []).length) : ADMIN_BATCH_SIZE;
+      if (!silent) trashPage = 1;
       const [dash, trashRes] = await Promise.all([
         fetchServerMonitoringDashboard(selectedNode),
-        fetchServerMediaTrash({ page: trash.page || 1, pageSize: 15 }),
+        fetchServerMediaTrash({ page: 1, pageSize: targetSize }),
       ]);
       if (!current()) return;
       data = dash;
@@ -360,9 +371,9 @@ export function mountServerMonitoringPage(
         </div>
       </div>
       ${trash.items.length ? `
-        <div class="ovw-entity-list">
+        <div class="ovw-entity-list" id="srv-trash-list">
           ${trash.items.map(it => `
-            <div class="ovw-entity-row is-static">
+            <div class="ovw-entity-row is-static az-virtual-row">
               <div>
                 <div class="ovw-row-title">${escapeHtml(it.original_name)} <span class="az-badge is-${it.trash_reason === 'original_backup' ? 'info' : 'neutral'}">${it.trash_reason === 'original_backup' ? 'Original Backup' : 'Deleted'}</span></div>
                 <div class="invd-sub-meta">${fmtBytes(it.byte_size)} · ${it.width}×${it.height} · <strong>${it.days_remaining} days left</strong></div>
@@ -373,6 +384,18 @@ export function mountServerMonitoringPage(
               </div>
             </div>
           `).join('')}
+        </div>
+        <div id="srv-trash-footer">
+          ${renderLoadMoreBar({
+            shown: trash.items.length,
+            total: trash.total || trash.items.length,
+            batchSize: ADMIN_BATCH_SIZE,
+            loading: trashLoadingMore,
+            noun: 'trashed files',
+            buttonId: 'srv-trash-load-more',
+            resetId: 'srv-trash-collapse',
+            topId: 'srv-trash-top',
+          })}
         </div>
       ` : '<p class="az-empty-inline">30-day Media Trash is empty.</p>'}
     `;
@@ -506,6 +529,32 @@ export function mountServerMonitoringPage(
         busy = false;
       }
     });
+    container.querySelector('#srv-trash-load-more')?.addEventListener('click', async () => {
+      if (trashLoadingMore || trash.items.length >= (trash.total || 0)) return;
+      trashLoadingMore = true;
+      render();
+      try {
+        const nextPage = trashPage + 1;
+        const more = await fetchServerMediaTrash({ page: nextPage, pageSize: ADMIN_BATCH_SIZE });
+        if (!current()) return;
+        trashPage = nextPage;
+        const { merged } = dedupeAppendById(trash.items || [], more.items || []);
+        trash.items = merged;
+        trash.total = more.total ?? trash.total;
+      } catch (err) {
+        showAlert(err.message || 'Unable to load more trashed files.');
+      } finally {
+        trashLoadingMore = false;
+        if (current()) render();
+      }
+    });
+    container.querySelector('#srv-trash-collapse')?.addEventListener('click', () => {
+      trashPage = 1;
+      load();
+      scrollToElementTop(container.querySelector('#srv-trash-list') || container);
+    });
+    container.querySelector('#srv-trash-top')?.addEventListener('click', () => scrollToElementTop(container));
+
     container.querySelector('#srv-empty-trash-btn')?.addEventListener('click', async () => {
       if (busy) return;
       if (typeof window !== 'undefined' && window.confirm && !window.confirm(`Permanently delete all ${trash.total} files in 30-day Trash?`)) return;

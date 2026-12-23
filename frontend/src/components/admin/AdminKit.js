@@ -1,5 +1,8 @@
 import { escapeHtml, sanitizeMediaUrl } from '../../utils/dom.js';
 import { fmtLabelText, statusTone } from '../../utils/adminFormat.js';
+import { renderLoadMoreBar } from '../../utils/adminLoadMore.js';
+
+export { renderLoadMoreBar as azLoadMoreBar };
 
 /**
  * Reusable Admin Portal UI Primitives (AdminKit).

@@ -1,6 +1,12 @@
 import { escapeHtml } from '../../utils/dom.js';
 import { formatPkr, parseCatalogPkr } from '../../utils/money.js';
 import {
+  ADMIN_BATCH_SIZE,
+  createClientLoadMore,
+  renderLoadMoreBar,
+  scrollToElementTop,
+} from '../../utils/adminLoadMore.js';
+import {
   createBusinessExpense,
   fetchBusinessExpenses,
   fetchBusinessExpenseSummary,
@@ -76,15 +82,14 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
     const outboundMinor = catTotals.outbound_delivery || summary.categories?.outbound_delivery?.incurred_minor || 0;
     const totalFreightMinor = rtoMinor + returnMinor + outboundMinor;
 
-    // Desktop Table Rows
-    const rowsHtml = expenses.map(e => {
+    function renderExpenseRowHtml(e) {
       const isPaid = !!e.paid_date;
       const catLabel = CATEGORY_LABELS[e.category] || e.category;
       const isTransport = ['rto_transport', 'customer_return_transport'].includes(e.category);
       const isDeduction = e.payment_method === 'courier_deduction';
 
       return `
-        <tr>
+        <tr class="az-virtual-row">
           <td style="font-family: monospace; white-space: nowrap; color: rgba(255, 255, 255, 0.75);">
             ${escapeHtml(e.incurred_date)}
           </td>
@@ -117,17 +122,16 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
           </td>
         </tr>
       `;
-    }).join('');
+    }
 
-    // Mobile Responsive Cards (Rule 1: Zero Horizontal Scroll)
-    const cardsHtml = expenses.map(e => {
+    function renderExpenseCardHtml(e) {
       const isPaid = !!e.paid_date;
       const catLabel = CATEGORY_LABELS[e.category] || e.category;
       const isTransport = ['rto_transport', 'customer_return_transport'].includes(e.category);
       const isDeduction = e.payment_method === 'courier_deduction';
 
       return `
-        <div class="exp-card">
+        <div class="exp-card az-virtual-card">
           <div class="exp-card-top">
             <span style="font-family: monospace; font-size: 0.6875rem; color: rgba(255, 255, 255, 0.5);">${escapeHtml(e.incurred_date)}</span>
             <span class="exp-badge-pill ${isTransport ? 'exp-badge-freight' : 'exp-badge-neutral'}">
@@ -150,7 +154,12 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
           ${e.notes ? `<div class="exp-card-bot"><span>Note:</span> <span style="color: rgba(255, 255, 255, 0.65);">${escapeHtml(e.notes)}</span></div>` : ''}
         </div>
       `;
-    }).join('');
+    }
+
+    const expPager = createClientLoadMore(expenses, ADMIN_BATCH_SIZE);
+    const visibleExpenses = expPager.visible();
+    const rowsHtml = visibleExpenses.map(renderExpenseRowHtml).join('');
+    const cardsHtml = visibleExpenses.map(renderExpenseCardHtml).join('');
 
     container.innerHTML = `
       <div class="business-expenses-view">
@@ -254,10 +263,11 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
           </div>
 
           <!-- Mobile Cards List (Rule 1: Hidden on Desktop) -->
-          <div class="exp-cards-list">
+          <div class="exp-cards-list" id="expense-cards-list">
             ${cardsHtml.length ? cardsHtml : '<div style="padding: 24px 12px; text-align: center; color: rgba(255,255,255,0.4);">No business expenses recorded matching the selected filters.</div>'}
           </div>
         </div>
+        <div id="exp-load-more-footer"></div>
 
       </div>
     `;
@@ -277,6 +287,40 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
       filterIsPaid = e.target.value;
       loadData();
     });
+
+    function updateExpensesFooter() {
+      const footer = container.querySelector('#exp-load-more-footer');
+      if (!footer) return;
+      footer.innerHTML = renderLoadMoreBar({
+        shown: expPager.shown(),
+        total: expPager.total(),
+        batchSize: ADMIN_BATCH_SIZE,
+        noun: 'expenses',
+        buttonId: 'exp-load-more-btn',
+        resetId: 'exp-collapse-btn',
+        topId: 'exp-top-btn',
+      });
+      footer.querySelector('#exp-load-more-btn')?.addEventListener('click', () => {
+        const added = expPager.loadMore();
+        if (added.length) {
+          container.querySelector('#expense-table-body')?.insertAdjacentHTML('beforeend', added.map(renderExpenseRowHtml).join(''));
+          container.querySelector('#expense-cards-list')?.insertAdjacentHTML('beforeend', added.map(renderExpenseCardHtml).join(''));
+        }
+        updateExpensesFooter();
+      });
+      footer.querySelector('#exp-collapse-btn')?.addEventListener('click', () => {
+        expPager.collapse();
+        const visible = expPager.visible();
+        const tbody = container.querySelector('#expense-table-body');
+        if (tbody) tbody.innerHTML = visible.map(renderExpenseRowHtml).join('');
+        const cards = container.querySelector('#expense-cards-list');
+        if (cards) cards.innerHTML = visible.map(renderExpenseCardHtml).join('');
+        updateExpensesFooter();
+        scrollToElementTop(container);
+      });
+      footer.querySelector('#exp-top-btn')?.addEventListener('click', () => scrollToElementTop(container));
+    }
+    updateExpensesFooter();
 
     // Wire Modal Trigger
     container.querySelector('#btn-open-record-expense')?.addEventListener('click', () => {

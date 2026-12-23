@@ -384,14 +384,11 @@ test('products list renders compact toolbar, front image thumbnail, slug, and 10
   assert.match(secondCard.querySelector('.catalog-card-title').textContent, /Linen Casual Trouser/);
   assert.match(secondCard.querySelector('.catalog-card-slug').textContent, /\/linen-trouser/);
 
-  // 4. Verify pagination controls
-  const prevBtn = container.querySelector('#catalog-products-prev');
-  const nextBtn = container.querySelector('#catalog-products-next');
-  assert.ok(prevBtn);
-  assert.ok(nextBtn);
-  assert.equal(prevBtn.disabled, true); // on page 1
-  assert.equal(nextBtn.disabled, false); // total 25 > 10 items
-  assert.match(container.querySelector('.catalog-page-indicator').textContent, /Page.*1.*of.*3/);
+  // 4. Verify Load More controls
+  const loadMoreBtn = container.querySelector('#catalog-products-load-more');
+  assert.ok(loadMoreBtn);
+  assert.equal(loadMoreBtn.disabled, false); // total 25 > 2 loaded
+  assert.match(container.querySelector('#catalog-products-footer').innerHTML, /Showing.*2.*of.*25.*products/);
 
   view.destroy();
 });

@@ -11749,6 +11749,112 @@ body.admin-body-lock {
   color: var(--admin-text-muted);
 }
 
+/* Unified Load More (+10) & Low-RAM Off-Screen Virtualization */
+.az-load-more-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--admin-radius-card, 12px);
+  border: 1px solid var(--admin-border-subtle, rgba(255, 255, 255, 0.08));
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.az-load-more-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 170px;
+  flex: 1 1 200px;
+}
+
+.az-load-more-count {
+  font-size: 0.75rem;
+  color: var(--admin-text-muted, rgba(255, 255, 255, 0.65));
+}
+
+.az-load-more-count strong {
+  color: var(--admin-text-primary, #f4f4f5);
+  font-weight: 600;
+}
+
+.az-load-more-track {
+  width: 100%;
+  max-width: 240px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.az-load-more-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--admin-accent, #10b981);
+  transition: width 180ms ease;
+}
+
+.az-load-more-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.az-load-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 14px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.az-load-more-icon-btn {
+  min-width: 34px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.az-load-more-done {
+  font-size: 0.75rem;
+  color: var(--admin-text-muted, rgba(255, 255, 255, 0.6));
+}
+
+.az-load-more-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: currentColor;
+  animation: az-spin 0.7s linear infinite;
+}
+
+@keyframes az-spin {
+  to { transform: rotate(360deg); }
+}
+
+.az-virtual-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.az-virtual-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 136px;
+}
+
+img.is-mem-unloaded {
+  opacity: 0.15;
+}
+
 .az-empty-state {
   padding: 36px 20px;
   text-align: center;

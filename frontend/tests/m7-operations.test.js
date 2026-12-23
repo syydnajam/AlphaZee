@@ -69,7 +69,7 @@ test('orders paginate/filter without business mutations and coupon currency reta
   };
   const admin=createAdminConsoleModal({page:true,initialTab:'orders'});await admin.open();
   assert.equal(admin.element.querySelector('#dispatch-shipping-cost').getAttribute('step'),'0.01');
-  admin.element.querySelector('[data-orders-next]').click();await tick();
+  admin.element.querySelector('#ord-load-more-btn').click();await tick();
   assert.ok(calls.some(c=>c.url.includes('page=2')));
   const filter=admin.element.querySelector('#admin-order-filters');filter.querySelector('[name="search"]').value='SAMPLE-7';filter.querySelector('[name="status"]').value='confirmed';
   filter.dispatchEvent({type:'submit',preventDefault(){}});await tick();

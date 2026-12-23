@@ -17,6 +17,12 @@ import {
   azKeyValueList,
   azEntityCell,
 } from './AdminKit.js';
+import {
+  ADMIN_BATCH_SIZE,
+  dedupeAppendById,
+  renderLoadMoreBar,
+  scrollToElementTop,
+} from '../../utils/adminLoadMore.js';
 
 function formatWhatsAppUrl(phone) {
   const digits = String(phone || '').replace(/\D+/g, '');
@@ -81,6 +87,7 @@ export function mountInventoryDetailPage(
   let loadError = null;
   let eventsPage = 1;
   let eventsReason = 'all';
+  let eventsLoadingMore = false;
   let adjustMode = 'set'; // 'set' | 'delta'
   let activeImageIdx = 0;
   let lightboxUrl = null;
@@ -88,27 +95,113 @@ export function mountInventoryDetailPage(
 
   const current = () => alive && isCurrent();
 
-  async function load({ keepImage = false } = {}) {
-    loading = !data;
-    loadError = null;
-    if (!keepImage) activeImageIdx = 0;
-    render();
+  async function load({ keepImage = false, appendEvents = false } = {}) {
+    if (appendEvents) {
+      eventsLoadingMore = true;
+      updateEventsFooter();
+    } else {
+      eventsPage = 1;
+      loading = !data;
+      loadError = null;
+      if (!keepImage) activeImageIdx = 0;
+      render();
+    }
     try {
+      const targetPage = appendEvents ? eventsPage + 1 : 1;
       const result = await fetchAdminInventoryDetail(supplierVariantId, {
-        eventsPage,
-        eventsPageSize: 20,
+        eventsPage: targetPage,
+        eventsPageSize: ADMIN_BATCH_SIZE,
         eventsReason,
       });
       if (!current()) return;
-      data = result;
-      loading = false;
-      render();
+      if (appendEvents && data) {
+        eventsPage = targetPage;
+        const { merged, added } = dedupeAppendById(
+          data.stock_events || [],
+          result.stock_events || [],
+          (ev) => ev.id || `${ev.occurred_at}-${ev.new_on_hand}-${ev.delta}`,
+        );
+        data.stock_events = merged;
+        data.events_total = result.events_total ?? data.events_total;
+        eventsLoadingMore = false;
+        if (added.length) {
+          container.querySelector('#invd-events-tbody')?.insertAdjacentHTML('beforeend', added.map(renderEventRowHtml).join(''));
+          container.querySelector('#invd-events-mobile')?.insertAdjacentHTML('beforeend', added.map(renderEventCardHtml).join(''));
+        }
+        updateEventsFooter();
+      } else {
+        data = result;
+        loading = false;
+        eventsLoadingMore = false;
+        render();
+      }
     } catch (err) {
       if (!current()) return;
       loading = false;
-      loadError = err;
-      render();
+      eventsLoadingMore = false;
+      if (appendEvents) {
+        showAlert(err.message || 'Failed to load more events.');
+        updateEventsFooter();
+      } else {
+        loadError = err;
+        render();
+      }
     }
+  }
+
+  function renderEventRowHtml(ev) {
+    return `
+      <tr class="az-virtual-row">
+        <td class="invd-sub-meta">${escapeHtml(fmtDateTimeText(ev.occurred_at))}</td>
+        <td class="az-num">${deltaBadgeHtml(ev.delta)}</td>
+        <td class="az-num az-mono">${ev.previous_on_hand} → <strong>${ev.new_on_hand}</strong></td>
+        <td><span class="invd-reason-pill">${escapeHtml(reasonLabel(ev.reason))}</span></td>
+        <td>${escapeHtml(ev.actor_name || 'System')}</td>
+        <td class="invd-sub-meta">${escapeHtml(ev.notes || ev.source_ref || '—')}</td>
+      </tr>
+    `;
+  }
+
+  function renderEventCardHtml(ev) {
+    return `
+      <div class="invd-mobile-card az-virtual-card">
+        <div class="invd-mobile-card-top">
+          <span class="invd-reason-pill">${escapeHtml(reasonLabel(ev.reason))}</span>
+          ${deltaBadgeHtml(ev.delta)}
+        </div>
+        <div class="invd-mobile-card-row">
+          <span class="az-mono">${ev.previous_on_hand} → <strong>${ev.new_on_hand}</strong></span>
+          <span class="invd-sub-meta">${escapeHtml(ev.actor_name || 'System')}</span>
+        </div>
+        ${ev.notes || ev.source_ref ? `<div class="invd-sub-meta">${escapeHtml(ev.notes || ev.source_ref)}</div>` : ''}
+        <div class="invd-sub-meta">${escapeHtml(fmtDateTimeText(ev.occurred_at))}</div>
+      </div>
+    `;
+  }
+
+  function updateEventsFooter() {
+    const footer = container.querySelector('#invd-events-footer');
+    if (!footer || !data) return;
+    footer.innerHTML = renderLoadMoreBar({
+      shown: (data.stock_events || []).length,
+      total: data.events_total || 0,
+      batchSize: ADMIN_BATCH_SIZE,
+      loading: eventsLoadingMore,
+      noun: 'events',
+      buttonId: 'invd-events-load-more',
+      resetId: 'invd-events-collapse',
+      topId: 'invd-events-top',
+    });
+    footer.querySelector('#invd-events-load-more')?.addEventListener('click', () => {
+      if (!eventsLoadingMore && (data.stock_events || []).length < (data.events_total || 0)) {
+        load({ keepImage: true, appendEvents: true });
+      }
+    });
+    footer.querySelector('#invd-events-collapse')?.addEventListener('click', () => {
+      load({ keepImage: true, appendEvents: false });
+      scrollToElementTop(container.querySelector('#invd-events-tbody') || container);
+    });
+    footer.querySelector('#invd-events-top')?.addEventListener('click', () => scrollToElementTop(container));
   }
 
   function renderHoldsTable(rows, emptyText, { showStage = true } = {}) {
@@ -366,7 +459,6 @@ export function mountInventoryDetailPage(
 
     // Stock Movement Audit History
     const reasons = ['all', 'manual_count', 'supplier_receipt', 'dispatch', 'reservation_fulfilled', 'reservation_cancelled', 'rto_return', 'customer_return', 'adjustment_correction'];
-    const totalEventPages = Math.max(1, Math.ceil((d.events_total || 0) / (d.events_page_size || 20)));
     const eventsTableHtml = d.stock_events.length
       ? `
         <div class="invd-table-desktop">
@@ -381,41 +473,15 @@ export function mountInventoryDetailPage(
                 <th>Notes</th>
               </tr>
             </thead>
-            <tbody>
-              ${d.stock_events.map(ev => `
-                <tr>
-                  <td class="invd-sub-meta">${escapeHtml(fmtDateTimeText(ev.occurred_at))}</td>
-                  <td class="az-num">${deltaBadgeHtml(ev.delta)}</td>
-                  <td class="az-num az-mono">${ev.previous_on_hand} → <strong>${ev.new_on_hand}</strong></td>
-                  <td><span class="invd-reason-pill">${escapeHtml(reasonLabel(ev.reason))}</span></td>
-                  <td>${escapeHtml(ev.actor_name || 'System')}</td>
-                  <td class="invd-sub-meta">${escapeHtml(ev.notes || ev.source_ref || '—')}</td>
-                </tr>
-              `).join('')}
+            <tbody id="invd-events-tbody">
+              ${d.stock_events.map(renderEventRowHtml).join('')}
             </tbody>
           </table>
         </div>
-        <div class="invd-cards-mobile">
-          ${d.stock_events.map(ev => `
-            <div class="invd-mobile-card">
-              <div class="invd-mobile-card-top">
-                <span class="invd-reason-pill">${escapeHtml(reasonLabel(ev.reason))}</span>
-                ${deltaBadgeHtml(ev.delta)}
-              </div>
-              <div class="invd-mobile-card-row">
-                <span class="az-mono">${ev.previous_on_hand} → <strong>${ev.new_on_hand}</strong></span>
-                <span class="invd-sub-meta">${escapeHtml(ev.actor_name || 'System')}</span>
-              </div>
-              ${ev.notes || ev.source_ref ? `<div class="invd-sub-meta">${escapeHtml(ev.notes || ev.source_ref)}</div>` : ''}
-              <div class="invd-sub-meta">${escapeHtml(fmtDateTimeText(ev.occurred_at))}</div>
-            </div>
-          `).join('')}
+        <div class="invd-cards-mobile" id="invd-events-mobile">
+          ${d.stock_events.map(renderEventCardHtml).join('')}
         </div>
-        <div class="invd-pagination">
-          <button type="button" class="btn btn-secondary" id="invd-events-prev" ${eventsPage <= 1 ? 'disabled' : ''}>Previous</button>
-          <span class="invd-sub-meta">Page ${eventsPage} of ${totalEventPages} (${d.events_total} events)</span>
-          <button type="button" class="btn btn-secondary" id="invd-events-next" ${eventsPage >= totalEventPages ? 'disabled' : ''}>Next</button>
-        </div>
+        <div id="invd-events-footer"></div>
       `
       : '<p class="az-empty-inline">No stock movement events recorded for this filter.</p>';
 
@@ -619,7 +685,7 @@ export function mountInventoryDetailPage(
     container.querySelector('#invd-open-supplier-btn')?.addEventListener('click', () => onSelectSupplier?.(sup.handle));
     container.querySelector('#invd-open-ledger-btn')?.addEventListener('click', () => onSelectSupplierLedger?.(sup.handle));
 
-    // Audit log filters & pagination
+    // Audit log filters & Load More
     container.querySelectorAll('[data-event-reason]').forEach(btn => {
       btn.addEventListener('click', () => {
         eventsReason = btn.getAttribute('data-event-reason') || 'all';
@@ -627,12 +693,7 @@ export function mountInventoryDetailPage(
         load({ keepImage: true });
       });
     });
-    container.querySelector('#invd-events-prev')?.addEventListener('click', () => {
-      if (eventsPage > 1) { eventsPage -= 1; load({ keepImage: true }); }
-    });
-    container.querySelector('#invd-events-next')?.addEventListener('click', () => {
-      if (eventsPage < totalEventPages) { eventsPage += 1; load({ keepImage: true }); }
-    });
+    updateEventsFooter();
 
     // Adjust mode toggle & live preview
     container.querySelectorAll('[data-adjust-mode]').forEach(btn => {
