@@ -1,8 +1,30 @@
-/* Collections Grid */
+/* Collections Grid & Mobile Side-Swipe Slider */
 .collections-grid {
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--space-4);
+}
+
+@media (max-width: 599px) {
+  #collections .collections-grid {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    gap: 14px;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+
+  #collections .collections-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  #collections .collections-grid .collection-card {
+    flex: 0 0 82%;
+    scroll-snap-align: start;
+  }
 }
 
 @media (min-width: 600px) {
@@ -475,7 +497,7 @@
 
 /* Footer */
 .site-footer {
-  background-color: #121514;
+  background-color: #0B0D0C;
   color: #A3A39E;
   padding-top: var(--space-16);
   padding-bottom: var(--space-8);
@@ -547,13 +569,20 @@
   gap: var(--space-4);
   font-size: var(--font-size-xs);
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  text-align: center;
 }
 
-@media (min-width: 768px) {
-  .footer-bottom {
-    flex-direction: row;
-  }
+.footer-bottom-links {
+  display: flex;
+  gap: 16px 24px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.footer-copyright {
+  color: var(--color-text-muted, #A3A39E);
 }
 
 @media (prefers-reduced-motion: reduce) {

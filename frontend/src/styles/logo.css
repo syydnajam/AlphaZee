@@ -45,9 +45,12 @@
   filter: none;
 }
 
-/* Invert inside dark footer */
+/* Invert inside dark footer & align artwork flush with footer copy */
 .site-footer .brand-logo-img {
   filter: brightness(0) invert(1);
+  margin-left: -8px;
+  margin-top: -8px;
+  margin-bottom: -8px;
 }
 
 /* Responsive Storefront Header Logo switching */

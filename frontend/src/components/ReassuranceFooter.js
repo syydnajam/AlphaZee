@@ -96,7 +96,7 @@ export function createReassuranceAndFooter() {
       <div class="container">
         <div class="footer-top-grid">
           <div>
-            <div id="footer-logo-slot" style="margin-bottom: 16px;"></div>
+            <div id="footer-logo-slot" style="margin-bottom: 6px;"></div>
             <p class="footer-brand-desc">
               A considered selection of clothing and accessories. Find your next piece, and make it your own.
             </p>
@@ -143,16 +143,23 @@ export function createReassuranceAndFooter() {
         </div>
 
         <div class="footer-bottom">
-          <div>© ${new Date().getFullYear()} AlphaZee. All rights reserved.</div>
-          <div style="display: flex; gap: 24px; align-items: center; flex-wrap: wrap;">
+          <div class="footer-bottom-links">
             ${storeConfig.footerLinks.legal.map(l => `
               ${l.href ? `<a href="${l.href}" class="footer-link">${l.label}</a>` : `<span class="footer-link" aria-disabled="true">${l.label} (not yet available)</span>`}
             `).join('')}
             <button type="button" class="footer-theme-toggle" id="footer-theme-toggle" aria-label="Toggle storefront theme">${getStorefrontTheme() === 'dark' ? 'Light mode' : 'Dark mode'}</button>
           </div>
+          <div class="footer-copyright">© ${new Date().getFullYear()} AlphaZee. All rights reserved.</div>
         </div>
       </div>
     </footer>
+
+    <button type="button" id="storefront-back-to-top" class="storefront-back-to-top" aria-label="Back to top" title="Back to top" hidden>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="12" y1="19" x2="12" y2="5"></line>
+        <polyline points="5 12 12 5 19 12"></polyline>
+      </svg>
+    </button>
   `;
 
   // Mount Footer Brand Logo (Combined logo ~185px on dark surface)
@@ -184,6 +191,20 @@ export function createReassuranceAndFooter() {
     subscribeStorefrontTheme(next => {
       footerThemeBtn.textContent = next === 'dark' ? 'Light mode' : 'Dark mode';
     });
+  }
+
+  const backToTopBtn = wrapper.querySelector('#storefront-back-to-top');
+  if (backToTopBtn && typeof window !== 'undefined') {
+    const syncBackToTop = () => {
+      const show = (window.scrollY || 0) > 360;
+      backToTopBtn.hidden = !show;
+      backToTopBtn.classList.toggle('is-visible', show);
+    };
+    window.addEventListener('scroll', syncBackToTop, { passive: true });
+    backToTopBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    syncBackToTop();
   }
 
   // Dynamically load live store settings if available

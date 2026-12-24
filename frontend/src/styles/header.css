@@ -135,8 +135,10 @@
 
 .site-header[data-nav-state="compact"] .logo-variant-compact {
   display: block;
-  width: 28px;
-  height: 28px;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  margin-top: -4px;
   filter: invert(1) brightness(1.06) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.65));
 }
 

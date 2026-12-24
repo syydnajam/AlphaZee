@@ -461,7 +461,47 @@ html[data-storefront-theme="light"] .storefront {
 .storefront .footer-link { color: var(--color-text-secondary); font-size: 13px; }
 .storefront .footer-link:hover { color: var(--color-text); }
 .storefront .footer-bottom { border-color: var(--color-border-subtle); color: var(--color-text-muted); font-size: 12px; }
-.storefront .footer-quote-img { max-width: 240px; opacity: .85; filter: invert(1) brightness(1.06); }
+.storefront .footer-quote-img { max-width: 240px; opacity: .92; filter: none; margin-top: 14px; margin-left: -4px; }
+
+/* Floating Back-to-Top Arrow */
+.storefront-back-to-top {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right, 0px));
+  bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  z-index: 45;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 21, 20, 0.88);
+  color: #F4F3EC;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 180ms ease, transform 180ms ease, background-color 160ms ease;
+}
+
+.storefront-back-to-top.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.storefront-back-to-top:hover {
+  background: #1B201E;
+}
+
+html[data-storefront-theme="light"] .storefront-back-to-top {
+  background: rgba(255, 255, 255, 0.92);
+  color: #1F221E;
+  border-color: rgba(31, 34, 30, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
 .storefront .btn-whatsapp-action:hover { background: #20ba5a !important; transform: translateY(-1px); }
 .storefront .btn-email-action:hover { background: rgba(255, 255, 255, 0.14) !important; border-color: rgba(255, 255, 255, 0.3) !important; transform: translateY(-1px); }
 .storefront .drawer-header { border-bottom: 1px solid var(--color-border-subtle); }
@@ -998,7 +1038,7 @@ html[data-storefront-theme="light"] .storefront :is(.form-input, .form-select, .
 }
 
 html[data-storefront-theme="light"] .storefront .site-footer {
-  background: #242A23;
+  background: #0B0D0C;
   color: #F4F3EC;
 }
 
