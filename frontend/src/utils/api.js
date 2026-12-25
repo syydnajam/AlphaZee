@@ -10,6 +10,8 @@ let ownerCsrfToken = null;
 const ownerExpiryListeners = new Set();
 let vendorCsrfToken = null;
 const vendorExpiryListeners = new Set();
+let customerCsrfToken = null;
+const customerExpiryListeners = new Set();
 
 export function removeLegacyAdminCredentials() {
   if (typeof window === 'undefined') return;
@@ -39,6 +41,17 @@ function forgetVendorSession() {
   const hadSession = vendorCsrfToken !== null;
   vendorCsrfToken = null;
   if (hadSession) vendorExpiryListeners.forEach(listener => listener());
+}
+
+export function onCustomerSessionExpired(listener) {
+  customerExpiryListeners.add(listener);
+  return () => customerExpiryListeners.delete(listener);
+}
+
+function forgetCustomerSession() {
+  const hadSession = customerCsrfToken !== null;
+  customerCsrfToken = null;
+  if (hadSession) customerExpiryListeners.forEach(listener => listener());
 }
 
 export async function loginOwner(username, password) {
@@ -117,6 +130,10 @@ async function request(endpoint, options = {}) {
       && !['GET', 'HEAD', 'OPTIONS'].includes(method) && vendorCsrfToken) {
     headers['X-CSRF-Token'] = vendorCsrfToken;
   }
+  if ((endpoint.startsWith('/customer') && !['/customer/auth/login', '/customer/auth/signup'].includes(endpoint))
+      && !['GET', 'HEAD', 'OPTIONS'].includes(method) && customerCsrfToken) {
+    headers['X-Customer-CSRF-Token'] = customerCsrfToken;
+  }
 
   try {
     const res = await fetch(url, {
@@ -131,6 +148,8 @@ async function request(endpoint, options = {}) {
           forgetOwnerSession();
         } else if (endpoint.startsWith('/vendor')) {
           forgetVendorSession();
+        } else if (endpoint.startsWith('/customer') && !['/customer/auth/login', '/customer/auth/signup'].includes(endpoint)) {
+          forgetCustomerSession();
         }
       }
       let errorData = null;
@@ -453,19 +472,21 @@ export function fetchProductById(id, { signal = null } = {}) {
  */
 export async function submitOrder(orderData, idempotencyKey = null) {
   const body = JSON.stringify(orderData);
+  const { account_password: _omittedPassword, ...persistablePayload } = orderData || {};
+  const persistableBody = JSON.stringify(persistablePayload);
   const reserveAttempt = async () => {
     const pending = getPendingCheckoutAttempt();
-    if (pending?.payload && JSON.stringify(pending.payload) !== body) {
+    if (pending?.payload && JSON.stringify(pending.payload) !== persistableBody) {
       throw new ApiError('A previous checkout may have succeeded. Retry that submission before changing the order.', 409);
     }
     // Keep both cookie creation and reservation under the browser-wide lock.
     const session = await request('/orders/checkout-session', { cache: 'no-store' });
     const key = pending?.key || idempotencyKey || orderData.idempotency_key || session?.attempt_key || newCheckoutKey();
-    const signature = await hashCommand(`${key}:${body}`);
+    const signature = await hashCommand(`${key}:${persistableBody}`);
     if (pending?.signature && signature && pending.signature !== signature) {
       throw new ApiError('A previous checkout may have succeeded. Recover that submission before changing the order.', 409);
     }
-    savePendingCheckoutAttempt({ key, signature, payload: orderData });
+    savePendingCheckoutAttempt({ key, signature, payload: persistablePayload });
     return key;
   };
   const locks = globalThis.navigator?.locks;
@@ -485,7 +506,7 @@ export async function submitOrder(orderData, idempotencyKey = null) {
     return order;
   } catch (error) {
     if (error instanceof ApiError && ([400, 422].includes(error.status) ||
-        (error.status === 409 && (['checkout_attempt_closed', 'insufficient_stock'].includes(error.data?.detail?.code) ||
+        (error.status === 409 && (['checkout_attempt_closed', 'insufficient_stock', 'customer_account_exists'].includes(error.data?.detail?.code) ||
           error.message.startsWith('Unable to place order: Insufficient stock'))))) {
       clearPendingCheckoutAttempt(effectiveIdemp);
     }
@@ -1785,4 +1806,115 @@ export async function fetchCheckoutQuote(payload) {
 
 export async function reviewStockOwnership(mappingId, payload) {
   return request(`/admin/inventory/${encodeURIComponent(mappingId)}/ownership-review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+}
+
+// ── Customer Account & Isolated Tracking APIs ─────────────────────────────────
+
+export async function fetchCustomerSession() {
+  const res = await request('/customer/auth/session', { cache: 'no-store' });
+  customerCsrfToken = res?.authenticated ? (res.csrf_token || null) : null;
+  return res;
+}
+
+export async function customerSignup(payload) {
+  const res = await request('/customer/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  customerCsrfToken = res?.csrf_token || null;
+  return res;
+}
+
+export async function customerLogin(email, password) {
+  const res = await request('/customer/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  customerCsrfToken = res?.csrf_token || null;
+  return res;
+}
+
+export async function customerLogout() {
+  try {
+    await request('/customer/auth/logout', { method: 'POST' });
+  } finally {
+    forgetCustomerSession();
+  }
+}
+
+export async function updateCustomerProfile(payload) {
+  return request('/customer/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function changeCustomerPassword(currentPassword, newPassword) {
+  return request('/customer/auth/password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
+export async function fetchCustomerAddresses() {
+  return request('/customer/addresses', { cache: 'no-store' });
+}
+
+export async function createCustomerAddress(payload) {
+  return request('/customer/addresses', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCustomerAddress(addressId, payload) {
+  return request(`/customer/addresses/${encodeURIComponent(addressId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCustomerAddress(addressId) {
+  return request(`/customer/addresses/${encodeURIComponent(addressId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchCustomerOrders({ page = 1, pageSize = 10 } = {}) {
+  return request(`/customer/orders?page=${page}&page_size=${pageSize}`, { cache: 'no-store' });
+}
+
+export async function fetchCustomerOrderDetail(orderNumber) {
+  return request(`/customer/orders/${encodeURIComponent(orderNumber)}`, { cache: 'no-store' });
+}
+
+export async function uploadCustomerOrderReceipt(orderNumber, file, bankReference = null) {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (bankReference) formData.append('bank_reference', bankReference);
+  return request(`/customer/orders/${encodeURIComponent(orderNumber)}/receipts`, {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function submitCustomerOrderReturn(orderNumber, payload) {
+  return request(`/customer/orders/${encodeURIComponent(orderNumber)}/returns`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminResetCustomerPassword(customerId, newPassword) {
+  return request(`/admin/customers/${encodeURIComponent(customerId)}/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify({ new_password: newPassword }),
+  });
+}
+
+export async function adminToggleCustomerAccount(customerId, isActive) {
+  return request(`/admin/customers/${encodeURIComponent(customerId)}/account-status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_active: Boolean(isActive) }),
+  });
 }

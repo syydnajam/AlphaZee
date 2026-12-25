@@ -12,7 +12,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.customers import Customer, CustomerAddress, CustomerEvent
+from app.models.customers import Customer, CustomerAddress, CustomerCredential, CustomerEvent
 from app.models.orders import Order, PaymentReceipt
 from app.models.suppliers import UserAccount
 from app.schemas.customers import (
@@ -699,6 +699,7 @@ def get_customer_detail(db: Session, customer_id: uuid.UUID) -> AdminCustomerDet
         days_since_last_order = max(0, (_utcnow() - last_dt).days)
 
     summary = _row_to_summary(customer, row)
+    cred = db.get(CustomerCredential, customer.id)
     return AdminCustomerDetailResponse(
         **summary.model_dump(),
         alternate_phone=customer.alternate_phone,
@@ -786,6 +787,10 @@ def get_customer_detail(db: Session, customer_id: uuid.UUID) -> AdminCustomerDet
         returns=returns_out,
         addresses=addresses_out,
         events=events_out,
+        has_account=cred is not None,
+        account_email=cred.email_normalized if cred is not None else None,
+        account_active=bool(cred.is_active) if cred is not None else None,
+        last_login_at=cred.last_login_at if cred is not None else None,
     )
 
 

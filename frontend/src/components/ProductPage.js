@@ -9,6 +9,7 @@ import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings } f
 import { animate } from 'motion';
 import { flyToCart } from '../utils/flyToCart.js';
 import { trackFunnelEvent } from '../utils/funnelTracker.js';
+import { getCustomerAuthState } from '../utils/customerAuth.js';
 
 function safeAnimate(el, keyframes, options) {
   if (!el || typeof el.animate !== 'function') return;
@@ -704,8 +705,13 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
         selectedColor = initialVariant.color || null;
       } else if (!isSameProduct) {
         selectedColor = colors[0] || null;
-        // Require deliberate size choice if multiple sizes exist
-        selectedSize = sizes.length === 1 ? sizes[0] : null;
+        const preferredSize = getCustomerAuthState()?.customer?.preferred_size;
+        if (preferredSize && sizes.includes(preferredSize)) {
+          selectedSize = preferredSize;
+        } else {
+          // Require deliberate size choice if multiple sizes exist
+          selectedSize = sizes.length === 1 ? sizes[0] : null;
+        }
       }
 
       // Fetch related products in background (updates only related container without unmounting stage/gallery)

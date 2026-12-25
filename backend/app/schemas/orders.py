@@ -38,7 +38,8 @@ class OrderCreateRequest(BaseModel):
 
     customer_name: str = Field(min_length=2, max_length=100, description="Full recipient name")
     customer_phone: str = Field(description="Pakistan mobile phone number (e.g. 0300-1234567)")
-    customer_email: Optional[str] = Field(default=None, max_length=120, description="Optional email for receipts")
+    customer_email: Optional[str] = Field(default=None, max_length=120, description="Email for account and receipts")
+    account_password: Optional[str] = Field(default=None, min_length=8, max_length=128, description="Password for storefront account")
     shipping_address_line1: str = Field(min_length=5, max_length=200, description="Street address")
     shipping_address_line2: Optional[str] = Field(default=None, max_length=200, description="Apartment/Floor/Area")
     shipping_city: str = Field(min_length=2, max_length=60, description="Destination city")

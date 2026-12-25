@@ -231,6 +231,10 @@ class AdminCustomerDetailResponse(AdminCustomerSummarySchema):
     returns: list[AdminCustomerReturnBrief] = Field(default_factory=list)
     addresses: list[CustomerAddressResponse] = Field(default_factory=list)
     events: list[CustomerEventResponse] = Field(default_factory=list)
+    has_account: bool = False
+    account_email: str | None = None
+    account_active: bool | None = None
+    last_login_at: datetime | None = None
 
 
 class AdminCustomerUpdateRequest(BaseModel):

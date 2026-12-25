@@ -50,6 +50,7 @@ from app.api.v1 import vendor_portal as vendor_portal_router
 from app.api.v1 import admin_vendor_users as admin_vendor_users_router
 from app.api.v1 import store_settings as store_settings_router
 from app.api.v1 import customers as customers_router
+from app.api.v1 import customer_portal as customer_portal_router
 from app.api.v1 import seo as seo_router
 from app.config import settings
 from app.services.maintenance import maintenance_lifespan
@@ -80,8 +81,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Accept", "Content-Type", "X-CSRF-Token", "Idempotency-Key", "X-Request-ID"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Accept", "Content-Type", "X-CSRF-Token", "X-Customer-CSRF-Token", "Idempotency-Key", "X-Request-ID"],
     expose_headers=["X-Request-ID", "Retry-After"],
 )
 
@@ -106,6 +107,7 @@ app.include_router(admin_vendor_users_router.router, prefix="/api/v1")
 app.include_router(store_settings_router.public_router, prefix="/api/v1")
 app.include_router(store_settings_router.admin_router, prefix="/api/v1")
 app.include_router(customers_router.admin_router, prefix="/api/v1")
+app.include_router(customer_portal_router.router, prefix="/api/v1")
 app.include_router(analytics_router.router, prefix="/api/v1")
 app.include_router(server_monitoring_router.router, prefix="/api/v1")
 app.include_router(seo_router.router)

@@ -9,8 +9,14 @@ import { escapeHtml, createSafeImageElement } from '../utils/dom.js';
 import { abandonPendingOrder, fetchCheckoutQuote, submitOrder, uploadReceiptFile, validateCoupon, recoverPendingOrder, getPendingCheckoutAttempt, ApiError } from '../utils/api.js';
 import { getStoredUtmParams } from '../utils/utm.js';
 import { trackFunnelEvent } from '../utils/funnelTracker.js';
+import {
+  getCustomerAuthState,
+  loginCustomerAccount,
+  setPostCheckoutHandoff,
+  subscribeCustomerAuth,
+} from '../utils/customerAuth.js';
 
-export function createCheckoutView(onClose) {
+export function createCheckoutView(onClose, { onNavigate } = {}) {
   const modal = document.createElement('div');
   modal.className = 'modal-container';
   modal.id = 'checkout-modal';
@@ -67,9 +73,45 @@ export function createCheckoutView(onClose) {
                   </div>
                 </div>
 
+                <div id="checkout-signed-in-bar" class="checkout-signed-in-bar" hidden></div>
+                <div id="checkout-saved-addresses" class="checkout-saved-addresses" hidden></div>
+
                 <div class="form-group" style="margin-bottom: 0;">
-                  <label for="input-customer-email" class="form-label">Email Address <span class="form-label-optional">(Optional)</span></label>
-                  <input type="email" id="input-customer-email" name="email" autocomplete="email" placeholder="zainab@example.com" class="form-input" />
+                  <label for="input-customer-email" class="form-label">Email Address <span class="required-star" id="checkout-email-star">*</span></label>
+                  <input type="email" id="input-customer-email" name="email" autocomplete="email" required placeholder="zainab@example.com" class="form-input" />
+                  <span id="error-customer-email" class="form-error" style="display: none;"></span>
+                </div>
+
+                <div id="checkout-account-section">
+                  <div id="checkout-password-group" class="form-group" style="margin-bottom: 0;">
+                    <div class="cust-auth-label-row">
+                      <label for="input-customer-password" class="form-label">Create Account Password <span class="required-star">*</span></label>
+                      <button type="button" id="checkout-signin-toggle" class="cust-auth-link-btn">Already have an account? Sign in</button>
+                    </div>
+                    <div class="cust-password-wrap">
+                      <input type="password" id="input-customer-password" name="account_password" minlength="8" autocomplete="new-password" required placeholder="At least 8 characters to track your order" class="form-input" />
+                      <button type="button" class="cust-password-toggle" id="checkout-toggle-pwd" aria-label="Show password" title="Show password">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      </button>
+                    </div>
+                    <span class="form-hint" style="font-size: 0.75rem; color: var(--color-text-muted); display: block; margin-top: 4px;">Creates your private AlphaZee profile so you can check parcel updates anytime.</span>
+                    <span id="error-customer-password" class="form-error" style="display: none;"></span>
+                  </div>
+
+                  <div id="checkout-inline-signin" class="checkout-inline-signin" hidden>
+                    <div class="checkout-inline-signin-head">
+                      <strong>Sign in to your existing account</strong>
+                      <button type="button" id="checkout-signin-cancel" class="cust-auth-link-btn">Create new instead</button>
+                    </div>
+                    <div class="form-row-2" style="margin-top: 8px;">
+                      <input type="email" id="checkout-signin-email" autocomplete="email" placeholder="Email address" class="form-input" />
+                      <input type="password" id="checkout-signin-password" autocomplete="current-password" placeholder="Password" class="form-input" />
+                    </div>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px;">
+                      <span id="checkout-signin-error" class="form-error" style="display: none; margin: 0;"></span>
+                      <button type="button" id="checkout-signin-btn" class="btn btn-secondary btn-sm">Sign In &amp; Autofill</button>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="form-group" style="margin-bottom: 0;">
@@ -262,13 +304,171 @@ export function createCheckoutView(onClose) {
     }
   }
 
-  ['#input-customer-name', '#input-customer-phone', '#input-shipping-address-1', '#input-shipping-city', '#input-shipping-province'].forEach(selector => {
+  ['#input-customer-name', '#input-customer-phone', '#input-customer-email', '#input-customer-password', '#input-shipping-address-1', '#input-shipping-city', '#input-shipping-province'].forEach(selector => {
     const el = modal.querySelector(selector);
     el?.addEventListener('input', () => {
       const errSelector = selector.replace('#input-', '#error-');
       clearFieldError(el, errSelector);
     });
   });
+
+  const pwdToggleBtn = modal.querySelector('#checkout-toggle-pwd');
+  const pwdInputEl = modal.querySelector('#input-customer-password');
+  pwdToggleBtn?.addEventListener('click', () => {
+    if (!pwdInputEl) return;
+    const isPwd = pwdInputEl.type === 'password';
+    pwdInputEl.type = isPwd ? 'text' : 'password';
+    pwdToggleBtn.setAttribute('aria-label', isPwd ? 'Hide password' : 'Show password');
+  });
+
+  const signinToggleBtn = modal.querySelector('#checkout-signin-toggle');
+  const signinCancelBtn = modal.querySelector('#checkout-signin-cancel');
+  const inlineSigninBox = modal.querySelector('#checkout-inline-signin');
+  const pwdGroupBox = modal.querySelector('#checkout-password-group');
+  const inlineSigninBtn = modal.querySelector('#checkout-signin-btn');
+  const inlineSigninErr = modal.querySelector('#checkout-signin-error');
+
+  function toggleInlineSignin(show) {
+    if (!inlineSigninBox || !pwdGroupBox) return;
+    inlineSigninBox.hidden = !show;
+    pwdGroupBox.hidden = show;
+    if (show) {
+      const emailVal = modal.querySelector('#input-customer-email')?.value?.trim() || '';
+      const signinEmailEl = modal.querySelector('#checkout-signin-email');
+      if (signinEmailEl && emailVal) signinEmailEl.value = emailVal;
+    }
+    if (inlineSigninErr) inlineSigninErr.style.display = 'none';
+  }
+
+  signinToggleBtn?.addEventListener('click', () => toggleInlineSignin(true));
+  signinCancelBtn?.addEventListener('click', () => toggleInlineSignin(false));
+
+  inlineSigninBtn?.addEventListener('click', async () => {
+    const sEmail = (modal.querySelector('#checkout-signin-email')?.value || '').trim();
+    const sPwd = modal.querySelector('#checkout-signin-password')?.value || '';
+    if (!sEmail || !sPwd) {
+      if (inlineSigninErr) {
+        inlineSigninErr.textContent = 'Enter both email and password.';
+        inlineSigninErr.style.display = 'block';
+      }
+      return;
+    }
+    inlineSigninBtn.disabled = true;
+    inlineSigninBtn.textContent = 'Signing in…';
+    if (inlineSigninErr) inlineSigninErr.style.display = 'none';
+    try {
+      await loginCustomerAccount(sEmail, sPwd);
+      applyCustomerAuthToForm({ autofillFields: true });
+      confirmedQuote = null;
+    } catch (err) {
+      if (inlineSigninErr) {
+        inlineSigninErr.textContent = err.message || 'Invalid email or password.';
+        inlineSigninErr.style.display = 'block';
+      }
+    } finally {
+      inlineSigninBtn.disabled = false;
+      inlineSigninBtn.textContent = 'Sign In & Autofill';
+    }
+  });
+
+  function applyAddressToForm(addr) {
+    if (!addr) return;
+    const setVal = (sel, val, errSel) => {
+      const el = modal.querySelector(sel);
+      if (el && val) {
+        el.value = val;
+        if (errSel) clearFieldError(el, errSel);
+      }
+    };
+    setVal('#input-customer-name', addr.recipient_name, '#error-customer-name');
+    setVal('#input-customer-phone', addr.phone, '#error-customer-phone');
+    setVal('#input-shipping-address-1', addr.address_line1, '#error-shipping-address-1');
+    setVal('#input-shipping-city', addr.city, '#error-shipping-city');
+    setVal('#input-shipping-province', addr.province, '#error-shipping-province');
+    setVal('#input-shipping-postal', addr.postal_code || '', null);
+    confirmedQuote = null;
+    updateLiveShippingPreview();
+  }
+
+  function applyCustomerAuthToForm({ autofillFields = false } = {}) {
+    const auth = getCustomerAuthState();
+    const signedIn = Boolean(auth.authenticated && auth.customer);
+    const signedInBar = modal.querySelector('#checkout-signed-in-bar');
+    const savedAddrsEl = modal.querySelector('#checkout-saved-addresses');
+    const accountSection = modal.querySelector('#checkout-account-section');
+    const emailInput = modal.querySelector('#input-customer-email');
+
+    if (accountSection) accountSection.hidden = signedIn;
+    if (pwdGroupBox && !signedIn) pwdGroupBox.hidden = !inlineSigninBox?.hidden ? true : false;
+    if (signedIn && inlineSigninBox) inlineSigninBox.hidden = true;
+    if (emailInput) {
+      emailInput.readOnly = signedIn;
+    }
+
+    if (signedInBar) {
+      if (signedIn) {
+        signedInBar.hidden = false;
+        signedInBar.innerHTML = `
+          <span>Signed in as <strong>${escapeHtml(auth.customer.full_name || auth.customer.email)}</strong> (${escapeHtml(auth.customer.email)})</span>
+          ${!auth.customer.cod_available ? '<span class="checkout-cod-note">COD disabled for this account — Bank Transfer required.</span>' : ''}
+        `;
+      } else {
+        signedInBar.hidden = true;
+        signedInBar.innerHTML = '';
+      }
+    }
+
+    if (savedAddrsEl) {
+      const addrs = auth.customer?.addresses || (auth.defaultAddress ? [auth.defaultAddress] : []);
+      if (signedIn && addrs.length > 0) {
+        savedAddrsEl.hidden = false;
+        savedAddrsEl.innerHTML = `
+          <span style="font-size: 0.75rem; color: var(--color-text-muted); margin-right: 4px;">Saved addresses:</span>
+          ${addrs.map((a, idx) => `<button type="button" class="checkout-city-chip" data-addr-idx="${idx}">${escapeHtml(a.label || a.city)}</button>`).join('')}
+        `;
+        savedAddrsEl.querySelectorAll('[data-addr-idx]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const addr = addrs[Number(btn.dataset.addrIdx)];
+            applyAddressToForm(addr);
+          });
+        });
+      } else {
+        savedAddrsEl.hidden = true;
+        savedAddrsEl.innerHTML = '';
+      }
+    }
+
+    if (signedIn && autofillFields) {
+      const c = auth.customer;
+      const fillIfEmpty = (sel, val) => {
+        const el = modal.querySelector(sel);
+        if (el && !el.value.trim() && val) el.value = val;
+      };
+      fillIfEmpty('#input-customer-name', c.full_name);
+      fillIfEmpty('#input-customer-phone', c.phone);
+      if (emailInput && c.email) emailInput.value = c.email;
+      if (auth.defaultAddress) applyAddressToForm(auth.defaultAddress);
+      if (c.preferred_payment_method === 'bank_transfer' && !radBank.disabled) {
+        radBank.checked = true;
+        updateRadioStyle();
+      }
+    }
+
+    // Enforce COD restriction if signed in with cod_available=false
+    if (signedIn && auth.customer.cod_available === false) {
+      radCod.disabled = true;
+      labelCod.classList.add('is-disabled');
+      if (!radBank.disabled) {
+        radBank.checked = true;
+        updateRadioStyle();
+      }
+    } else {
+      radCod.disabled = false;
+      labelCod.classList.remove('is-disabled');
+    }
+  }
+
+  subscribeCustomerAuth(() => applyCustomerAuthToForm({ autofillFields: false }));
 
   const CITY_PROVINCE_MAP = {
     Karachi: 'Sindh',
@@ -565,9 +765,15 @@ export function createCheckoutView(onClose) {
     const cityInput = modal.querySelector('#input-shipping-city');
     const provinceInput = modal.querySelector('#input-shipping-province');
 
+    const emailInput = modal.querySelector('#input-customer-email');
+    const passwordInput = modal.querySelector('#input-customer-password');
+    const authState = getCustomerAuthState();
+    const isSignedIn = Boolean(authState.authenticated && authState.customer);
+
     const customerName = (nameInput.value || '').trim();
     const customerPhone = (phoneInput.value || '').trim();
-    const customerEmail = (modal.querySelector('#input-customer-email')?.value || '').trim() || null;
+    const customerEmail = (emailInput?.value || '').trim() || null;
+    const accountPassword = isSignedIn ? null : (passwordInput?.value || '');
     const address1 = (addressInput.value || '').trim();
     const city = (cityInput.value || '').trim();
     const province = (provinceInput.value || '').trim();
@@ -629,6 +835,21 @@ export function createCheckoutView(onClose) {
       clearFieldError(provinceInput, '#error-shipping-province');
     }
 
+    // Validate email & account password when signed out
+    if (!isSignedIn) {
+      if (!customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+        if (emailInput) setFieldError(emailInput, '#error-customer-email', 'Please enter a valid email address for your account.');
+      } else if (emailInput) {
+        clearFieldError(emailInput, '#error-customer-email');
+      }
+
+      if (!accountPassword || accountPassword.length < 8) {
+        if (passwordInput) setFieldError(passwordInput, '#error-customer-password', 'Please choose a password of at least 8 characters.');
+      } else if (passwordInput) {
+        clearFieldError(passwordInput, '#error-customer-password');
+      }
+    }
+
     if (hasValidationError) {
       errorBanner.textContent = 'Please review the highlighted fields before placing your order.';
       errorBanner.style.display = 'block';
@@ -665,6 +886,7 @@ export function createCheckoutView(onClose) {
       utm_campaign: utm.utm_campaign,
       customer_notes: notes,
       items: itemsPayload,
+      ...(accountPassword ? { account_password: accountPassword } : {}),
     };
 
     const quoteBanner = modal.querySelector('#checkout-quote-banner');
@@ -695,6 +917,21 @@ export function createCheckoutView(onClose) {
       cart.clear();
       appliedCoupon = null;
       appliedCouponCartSignature = null;
+      if (!isSignedIn && onNavigate && customerEmail && accountPassword) {
+        setPostCheckoutHandoff({
+          email: customerEmail,
+          password: accountPassword,
+          orderNumber: order.order_number,
+        });
+        close();
+        onNavigate('/login');
+        return;
+      }
+      if (isSignedIn && onNavigate) {
+        close();
+        onNavigate(`/account?justOrdered=${encodeURIComponent(order.order_number)}`);
+        return;
+      }
       renderOrderConfirmation(order);
     } catch (err) {
       if (quoteBanner) quoteBanner.style.display = 'none';
@@ -702,6 +939,9 @@ export function createCheckoutView(onClose) {
       placeBtn.textContent = 'Place Order';
       errorBanner.textContent = err.message || 'Failed to place order. Please check your details and try again.';
       errorBanner.style.display = 'block';
+      if (err?.status === 409 && err.data?.detail?.code === 'customer_account_exists') {
+        toggleInlineSignin(true);
+      }
       if (err?.status === 409 && (err.data?.detail?.code === 'insufficient_stock' || String(err.message || '').includes('Unable to place order:'))) {
         cart.reconcileWithApi().catch(() => {});
       }
@@ -964,6 +1204,7 @@ export function createCheckoutView(onClose) {
       updateRadioStyle();
     }
     overlay.open();
+    applyCustomerAuthToForm({ autofillFields: true });
     trackFunnelEvent('checkout_start');
     cart.reconcileWithApi();
     renderCartState(cart.getState());

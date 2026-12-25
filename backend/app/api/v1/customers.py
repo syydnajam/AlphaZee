@@ -185,3 +185,70 @@ def update_admin_customer_address(
         raise HTTPException(status_code=404, detail="Customer address not found.")
     db.commit()
     return addr
+
+
+@admin_router.post("/{customer_id}/reset-password")
+def admin_reset_customer_password(
+    customer_id: uuid.UUID,
+    payload: dict,
+    principal: OwnerPrincipal = Depends(require_owner_session),
+    db: Session = Depends(get_db),
+):
+    """Owner-assisted password reset for a customer account (revokes active sessions)."""
+    from datetime import datetime, timezone
+    from app.models.customers import Customer, CustomerCredential
+    from app.services.customer_session_store import normalize_email, revoke_customer_sessions
+    from app.services.passwords import hash_password
+
+    new_password = str(payload.get("new_password") or "").strip()
+    if not (8 <= len(new_password) <= 128):
+        raise HTTPException(status_code=400, detail="Password must be 8 to 128 characters.")
+    customer = db.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Customer not found.")
+    cred = db.get(CustomerCredential, customer_id)
+    now = datetime.now(timezone.utc)
+    if cred is None:
+        if not customer.email or not customer.email.strip():
+            raise HTTPException(status_code=400, detail="Customer does not have an email address on file yet.")
+        cred = CustomerCredential(
+            customer_id=customer_id,
+            email_normalized=normalize_email(customer.email),
+            password_hash=hash_password(new_password, min_length=8),
+            is_active=True,
+            password_changed_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(cred)
+    else:
+        cred.password_hash = hash_password(new_password, min_length=8)
+        cred.password_changed_at = now
+        cred.updated_at = now
+    revoke_customer_sessions(db, customer_id)
+    db.commit()
+    return {"ok": True, "email": cred.email_normalized, "is_active": cred.is_active}
+
+
+@admin_router.patch("/{customer_id}/account-status")
+def admin_toggle_customer_account_status(
+    customer_id: uuid.UUID,
+    payload: dict,
+    principal: OwnerPrincipal = Depends(require_owner_session),
+    db: Session = Depends(get_db),
+):
+    """Enable or suspend a customer's storefront login."""
+    from datetime import datetime, timezone
+    from app.models.customers import CustomerCredential
+    from app.services.customer_session_store import revoke_customer_sessions
+
+    cred = db.get(CustomerCredential, customer_id)
+    if cred is None:
+        raise HTTPException(status_code=404, detail="Customer has not registered a login account yet.")
+    is_active = bool(payload.get("is_active", True))
+    cred.is_active = is_active
+    cred.updated_at = datetime.now(timezone.utc)
+    if not is_active:
+        revoke_customer_sessions(db, customer_id)
+    db.commit()
+    return {"ok": True, "is_active": cred.is_active}

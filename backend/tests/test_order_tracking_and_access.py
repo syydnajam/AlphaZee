@@ -4,12 +4,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 from uuid import uuid4
 
+from app.config import settings
 from app.models.catalog import Collection, Product, Variant
 from app.models.customers import Customer
 from app.models.orders import Order, OrderLine
 
 
-def test_order_tracking_case_insensitive_thumbnails_and_admin_access_summary(admin_client, client, db_session):
+def test_order_tracking_case_insensitive_thumbnails_and_admin_access_summary(admin_client, client, db_session, monkeypatch):
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     col = Collection(id="col-track", name="Trackables", slug="trackables", is_active=True)
     db_session.add(col)
     prod = Product(

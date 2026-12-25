@@ -17,7 +17,14 @@ from app.models.inventory import (  # noqa: F401
     SupplierVariant,
 )
 from app.models.orders import Order, OrderLine, PaymentReceipt  # noqa: F401
-from app.models.customers import Customer  # noqa: F401
+from app.models.customers import (  # noqa: F401
+    Customer,
+    CustomerAddress,
+    CustomerCredential,
+    CustomerEvent,
+    CustomerLoginBucket,
+    CustomerSession,
+)
 from app.models.owned_stock import OwnedStockLot, OwnedStockAllocation  # noqa: F401
 from app.models.shipments import Shipment, ShipmentAllocation  # noqa: F401
 from app.models.promotions import Coupon  # noqa: F401
@@ -58,6 +65,11 @@ __all__ = [
     "OrderLine",
     "PaymentReceipt",
     "Customer",
+    "CustomerAddress",
+    "CustomerCredential",
+    "CustomerEvent",
+    "CustomerLoginBucket",
+    "CustomerSession",
     "Shipment",
     "ShipmentAllocation",
     "Coupon",

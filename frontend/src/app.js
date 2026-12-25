@@ -15,10 +15,13 @@ import { createCartDrawer } from './components/CartDrawer.js';
 import { createProductModal } from './components/ProductModal.js';
 import { createMobileNavDrawer } from './components/MobileNavDrawer.js';
 import { createCheckoutView } from './components/CheckoutView.js';
-import { createOrderTrackingModal } from './components/OrderTrackingModal.js';
+import { createCustomerAuthPage } from './components/CustomerAuthPage.js';
+import { createCustomerAccountPage } from './components/CustomerAccountPage.js';
+import { getCustomerAuthState, refreshCustomerSession } from './utils/customerAuth.js';
 
 export function initApp() {
   capabilities.refresh();
+  refreshCustomerSession({ silent: true });
   captureLandingUtmParams();
   trackFunnelEvent('store_visit');
   const app = document.getElementById('app');
@@ -28,8 +31,7 @@ export function initApp() {
   app.innerHTML = '';
 
   // 1. Create Overlays & Modals
-  const checkoutView = createCheckoutView();
-  const orderTracking = createOrderTrackingModal();
+  const checkoutView = createCheckoutView(() => {}, { onNavigate: (url) => navigate(url) });
   const cartDrawer = createCartDrawer(
     () => {
       checkoutView.open();
@@ -89,7 +91,16 @@ export function initApp() {
       return { type: 'collections' };
     }
 
-    // Order tracking deep link: /track?order=AZ-...
+    // Customer Auth & Account Portal
+    if (path === '/login') return { type: 'login' };
+    if (path === '/signup') return { type: 'signup' };
+    if (path === '/account') return { type: 'account', orderNumber: null };
+    if (path.startsWith('/account/orders/')) {
+      const ord = decodeURIComponent(path.slice('/account/orders/'.length));
+      return { type: 'account', orderNumber: ord || null };
+    }
+
+    // Legacy tracking deep link redirects to Account / Login
     if (path === '/track') {
       return { type: 'track', orderNumber: params.get('order') || '' };
     }
@@ -119,15 +130,34 @@ export function initApp() {
     renderRoute();
   }
 
+  function goAccount(orderNumber = null) {
+    mobileNav.close();
+    const target = orderNumber ? `/account/orders/${encodeURIComponent(orderNumber)}` : '/account';
+    if (getCustomerAuthState().authenticated) {
+      navigate(target);
+    } else {
+      navigate(`/login?next=${encodeURIComponent(target)}`);
+    }
+  }
+
   // 3. Create Section Components
   const header = createHeader({
     onCart: () => cartDrawer.open(),
     onMenu: () => mobileNav.open(),
-    onTrack: () => { mobileNav.close(); orderTracking.open(); },
+    onTrack: () => goAccount(),
+    onAccount: () => goAccount(),
     onCatalog: () => {
       if (window.location?.pathname !== '/') navigate('/');
       requestAnimationFrame(() => document.getElementById('featured')?.scrollIntoView({ behavior: 'smooth' }));
     },
+  });
+
+  const customerAuthPage = createCustomerAuthPage({
+    onNavigate: (url) => navigate(url),
+  });
+
+  const customerAccountPage = createCustomerAccountPage({
+    onNavigate: (url) => navigate(url),
   });
 
   const productPage = createProductPage({
@@ -188,7 +218,6 @@ export function initApp() {
   app.appendChild(mobileNav.drawer);
   app.appendChild(productModal.element);
   app.appendChild(checkoutView.element);
-  app.appendChild(orderTracking.element);
 
   // Route Rendering
   function renderRoute() {
@@ -234,16 +263,33 @@ export function initApp() {
       main.appendChild(catalogPage.element);
       catalogPage.load({ collectionId: route.collectionId });
       scrollToTop();
-    } else if (route.type === 'track') {
+    } else if (route.type === 'login' || route.type === 'signup') {
       productPage.destroy();
       collectionsPage.destroy();
       collectionProductsPage.destroy();
       catalogPage.destroy();
-      main.appendChild(hero);
-      main.appendChild(collections);
-      main.appendChild(featuredProducts.element);
-      document.title = 'Track Order — AlphaZee';
-      orderTracking.open(route.orderNumber || '');
+      main.appendChild(customerAuthPage.element);
+      customerAuthPage.load(route.type);
+      document.title = route.type === 'signup' ? 'Create Account — AlphaZee' : 'Sign In — AlphaZee';
+      scrollToTop();
+    } else if (route.type === 'account') {
+      productPage.destroy();
+      collectionsPage.destroy();
+      collectionProductsPage.destroy();
+      catalogPage.destroy();
+      main.appendChild(customerAccountPage.element);
+      customerAccountPage.load(route.orderNumber);
+      document.title = 'My Account — AlphaZee';
+      header.setActiveNav?.('/account');
+      scrollToTop();
+    } else if (route.type === 'track') {
+      const target = route.orderNumber ? `/account/orders/${encodeURIComponent(route.orderNumber)}` : '/account';
+      if (getCustomerAuthState().authenticated) {
+        navigate(target, { replace: true });
+      } else {
+        navigate(`/login?next=${encodeURIComponent(target)}`, { replace: true });
+      }
+      return;
     } else {
       productPage.destroy();
       collectionsPage.destroy();
@@ -291,13 +337,31 @@ export function initApp() {
     const href = anchor.getAttribute('href');
     if (!href) return;
 
-    if (href === '/products' || href === '/collections' || href.startsWith('/collections/') || href.startsWith('/products/')) {
+    if (
+      href === '/products' ||
+      href === '/collections' ||
+      href === '/login' ||
+      href === '/signup' ||
+      href.startsWith('/collections/') ||
+      href.startsWith('/products/')
+    ) {
       if (anchor.classList.contains('product-card-btn')) {
         return;
       }
       event.preventDefault();
       mobileNav.close();
       navigate(href);
+    } else if (href === '/account' || href.startsWith('/account/')) {
+      event.preventDefault();
+      mobileNav.close();
+      if (getCustomerAuthState().authenticated) {
+        navigate(href);
+      } else {
+        navigate(`/login?next=${encodeURIComponent(href)}`);
+      }
+    } else if (href === '#track') {
+      event.preventDefault();
+      goAccount();
     } else if (href === '/' || anchor.getAttribute('data-nav') === '/') {
       event.preventDefault();
       mobileNav.close();
@@ -320,12 +384,11 @@ export function initApp() {
   };
   app.addEventListener('click', handleDelegatedLinks);
 
-  // Header, footer and mobile links for tracking
+  // Header, footer and mobile links for tracking (legacy fallback)
   app.querySelectorAll('a[href="#track"]').forEach(link => {
     link.addEventListener('click', event => {
       event.preventDefault();
-      mobileNav.close();
-      orderTracking.open();
+      goAccount();
     });
   });
 

@@ -81,6 +81,8 @@ class CreateOrderDTO:
     idempotency_key: str | None = None
     checkout_session_hash: str | None = None
     expected_total_minor: int | None = None
+    account_password: str | None = None
+    authenticated_customer_id: uuid.UUID | None = None
 
 
 class CheckoutAttemptConflict(ValueError):
@@ -289,20 +291,39 @@ def place_order(db: Session, order_data: CreateOrderDTO) -> Order:
 
     # 3. Create / Update Customer Profile & Create Order Header
     placed_at = _utcnow()
-    from app.services.customers import upsert_customer_from_order
-    customer_id = upsert_customer_from_order(
-        db,
-        phone=clean_phone,
-        full_name=order_data.customer_name,
-        email=order_data.customer_email,
-        address_line1=order_data.shipping_address_line1,
-        address_line2=order_data.shipping_address_line2,
-        city=order_data.shipping_city,
-        province=order_data.shipping_province,
-        postal_code=order_data.shipping_postal_code,
-        placed_at=placed_at,
-        utm_source=order_data.utm_source,
-    )
+    if order_data.authenticated_customer_id is not None or order_data.account_password is not None:
+        from app.services.customer_portal import register_or_verify_checkout_customer
+        customer_id = register_or_verify_checkout_customer(
+            db,
+            authenticated_customer_id=order_data.authenticated_customer_id,
+            phone=clean_phone,
+            full_name=order_data.customer_name,
+            email=order_data.customer_email,
+            password=order_data.account_password,
+            address_line1=order_data.shipping_address_line1,
+            address_line2=order_data.shipping_address_line2,
+            city=order_data.shipping_city,
+            province=order_data.shipping_province,
+            postal_code=order_data.shipping_postal_code,
+            delivery_instructions=order_data.customer_notes,
+            placed_at=placed_at,
+            utm_source=order_data.utm_source,
+        )
+    else:
+        from app.services.customers import upsert_customer_from_order
+        customer_id = upsert_customer_from_order(
+            db,
+            phone=clean_phone,
+            full_name=order_data.customer_name,
+            email=order_data.customer_email,
+            address_line1=order_data.shipping_address_line1,
+            address_line2=order_data.shipping_address_line2,
+            city=order_data.shipping_city,
+            province=order_data.shipping_province,
+            postal_code=order_data.shipping_postal_code,
+            placed_at=placed_at,
+            utm_source=order_data.utm_source,
+        )
     order = Order(
         order_number=generate_order_number(),
         customer_id=customer_id,

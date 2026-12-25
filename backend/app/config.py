@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     production_maintenance_enabled: bool = False
     report_export_worker_enabled: bool = False
     media_background_worker_enabled: bool = True
+    legacy_public_order_tracking_enabled: bool = False
     order_hold_review_hours: int = Field(default=24, ge=1, le=168)
 
     # ── Database ─────────────────────────────────────────────────────────────

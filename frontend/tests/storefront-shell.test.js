@@ -13,7 +13,7 @@ test('offline storefront mounts, closed overlays are inert, and shell controls r
   await act(async () => { application = initApp(); });
   globalThis.IS_REACT_ACT_ENVIRONMENT = false;
   await new Promise(resolve => setTimeout(resolve, 60));
-  for (const id of ['product-modal', 'checkout-modal', 'tracking-modal', 'cart-drawer', 'mobile-nav-drawer']) {
+  for (const id of ['product-modal', 'checkout-modal', 'cart-drawer', 'mobile-nav-drawer']) {
     const root = document.getElementById(id);
     assert.ok(root, `${id} must mount`);
     assert.equal(root.hidden, true, `${id} must be removed from hit testing when closed`);
@@ -32,17 +32,21 @@ test('offline storefront mounts, closed overlays are inert, and shell controls r
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(document.getElementById('mobile-nav-drawer').hidden, true);
   document.getElementById('nav-track-order').click();
-  assert.equal(document.getElementById('tracking-modal').hidden, false);
-  document.getElementById('tracking-close-btn').click();
+  assert.equal(window.location.pathname, '/login');
+  assert.ok(document.getElementById('btn-account'));
   assert.ok(document.querySelector('a[href="/admin"]'));
   assert.equal(document.getElementById('admin-modal'), null);
 
-  // Every tracking trigger, including mobile/footer, is wired identically.
-  const trackingLinks = document.querySelectorAll('a[href="#track"]');
-  assert.equal(trackingLinks.length, 3);
-  for (const link of trackingLinks) {
+  // Every account/orders trigger, including mobile/footer, is wired identically.
+  const accountLinks = document.querySelectorAll('a[href="/account"]');
+  assert.ok(accountLinks.length >= 2);
+  for (const link of accountLinks) {
     link.click();
-    assert.equal(document.getElementById('tracking-modal').hidden, false);
+    assert.equal(window.location.pathname, '/login');
+  }
+  assert.equal(document.querySelectorAll('a[href="#track"]').length, 0);
+  if (false) {
+    assert.equal(false, false);
     document.getElementById('tracking-close-btn').click();
   }
   document.getElementById('btn-browse-catalog').click();

@@ -133,6 +133,15 @@ class Customer(Base):
         cascade="all, delete-orphan",
         order_by="CustomerAddress.last_used_at.desc()",
     )
+    credential: Mapped["CustomerCredential | None"] = relationship(
+        back_populates="customer",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    sessions: Mapped[list["CustomerSession"]] = relationship(
+        back_populates="customer",
+        cascade="all, delete-orphan",
+    )
 
 
 class CustomerEvent(Base):
@@ -238,3 +247,88 @@ class CustomerAddress(Base):
     )
 
     customer: Mapped["Customer"] = relationship(back_populates="addresses")
+
+
+class CustomerCredential(Base):
+    """Customer storefront login credentials (1-to-1 with Customer)."""
+
+    __tablename__ = "customer_credentials"
+    __table_args__ = (
+        Index("ix_customer_credentials_email_normalized", "email_normalized", unique=True),
+    )
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("customers.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    email_normalized: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=text("now()"),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=text("now()"),
+        nullable=False,
+    )
+
+    customer: Mapped["Customer"] = relationship(back_populates="credential")
+
+
+class CustomerSession(Base):
+    """PostgreSQL-backed customer storefront session."""
+
+    __tablename__ = "customer_sessions"
+    __table_args__ = (
+        Index("ix_customer_sessions_token_hash", "token_hash", unique=True),
+        Index("ix_customer_sessions_customer_id", "customer_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("customers.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=text("now()"),
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    customer: Mapped["Customer"] = relationship(back_populates="sessions")
+
+
+class CustomerLoginBucket(Base):
+    """PostgreSQL fallback rate-limit bucket for customer login attempts."""
+
+    __tablename__ = "customer_login_buckets"
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

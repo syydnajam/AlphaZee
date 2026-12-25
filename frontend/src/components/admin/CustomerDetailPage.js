@@ -6,6 +6,8 @@ import {
   fetchAdminCustomerEvents,
   createAdminCustomerEvent,
   updateAdminCustomerAddress,
+  adminResetCustomerPassword,
+  adminToggleCustomerAccount,
 } from '../../utils/api.js';
 
 const VALID_TABS = new Set(['overview', 'orders', 'items', 'returns', 'addresses', 'activity']);
@@ -679,6 +681,35 @@ export function mountCustomerDetailPage(container, customerId, context = {}) {
         </section>
 
         <div class="cust-detail-page-side-col">
+          <section class="cust-detail-page-card" id="cust-login-account-card">
+            <h3 class="cust-detail-page-card-title">Customer Login Account</h3>
+            <dl class="cust-detail-page-dl">
+              <div>
+                <dt>Status</dt>
+                <dd>
+                  ${c.has_account
+                    ? (c.account_active !== false
+                      ? '<span class="cust-detail-page-tag-pill">Active</span>'
+                      : '<span class="cust-detail-page-tag-pill">Suspended</span>')
+                    : '<span class="cust-muted">No login account yet</span>'}
+                </dd>
+              </div>
+              <div><dt>Account Email</dt><dd>${escapeHtml(c.account_email || c.email || '—')}</dd></div>
+              <div><dt>Last Login</dt><dd>${c.last_login_at ? escapeHtml(formatDateTime(c.last_login_at)) : 'Never'}</dd></div>
+            </dl>
+            ${c.has_account ? `
+              <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 12px;">
+                <div style="display: flex; gap: 6px;">
+                  <input type="text" id="cust-reset-pwd-input" placeholder="New password (min 8 chars)" minlength="8" maxlength="128" style="flex: 1; min-width: 0;" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="cust-reset-pwd-btn">Reset Password</button>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="cust-toggle-account-btn" data-next-active="${c.account_active === false ? 'true' : 'false'}">
+                  ${c.account_active === false ? 'Activate Customer Login' : 'Suspend Customer Login'}
+                </button>
+              </div>
+            ` : ''}
+          </section>
+
           <section class="cust-detail-page-card">
             <h3 class="cust-detail-page-card-title">Attribution &amp; Insights</h3>
             <dl class="cust-detail-page-dl">
@@ -1207,6 +1238,42 @@ export function mountCustomerDetailPage(container, customerId, context = {}) {
       draft = createDraftFromCustomer(customer);
       setDirtyState(false);
       render();
+    });
+
+    container.querySelector('#cust-reset-pwd-btn')?.addEventListener('click', async () => {
+      const input = container.querySelector('#cust-reset-pwd-input');
+      const newPwd = (input?.value || '').trim();
+      if (newPwd.length < 8) {
+        context.showAlert?.('Password must be at least 8 characters.', 'error');
+        return;
+      }
+      const btn = container.querySelector('#cust-reset-pwd-btn');
+      if (btn) btn.disabled = true;
+      try {
+        await adminResetCustomerPassword(customerId, newPwd);
+        if (input) input.value = '';
+        context.showAlert?.('Customer password reset and existing sessions signed out.');
+        await loadAll({ preserveDraft: true });
+      } catch (err) {
+        context.showAlert?.(err?.message || 'Failed to reset customer password.', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    container.querySelector('#cust-toggle-account-btn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const nextActive = btn?.dataset?.nextActive === 'true';
+      btn.disabled = true;
+      try {
+        await adminToggleCustomerAccount(customerId, nextActive);
+        context.showAlert?.(nextActive ? 'Customer login activated.' : 'Customer login suspended.');
+        await loadAll({ preserveDraft: true });
+      } catch (err) {
+        context.showAlert?.(err?.message || 'Failed to update account status.', 'error');
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     container.querySelector('#cust-goto-addresses-btn')?.addEventListener('click', () => switchTab('addresses'));

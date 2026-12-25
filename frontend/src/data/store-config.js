@@ -61,7 +61,7 @@ export const storeConfig = {
     ],
     customerCare: [
       { label: 'Order Inquiries', href: '#reassurance' },
-      { label: 'Track Your Order', href: '#track' },
+      { label: 'My Orders & Account', href: '/account' },
       { label: 'Shipping & Delivery', href: '#reassurance' },
       { label: 'Customer FAQ', href: '#faq' },
     ],

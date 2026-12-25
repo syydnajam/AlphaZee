@@ -10,16 +10,16 @@ ITERATIONS = 600_000
 _AUTH_HASH_LIMITER = anyio.CapacityLimiter(3)
 
 
-def hash_password(password: str, *, allow_short_local: bool = False) -> str:
+def hash_password(password: str, *, allow_short_local: bool = False, min_length: int | None = None) -> str:
     if allow_short_local:
         from app.config import settings
         if not settings.is_development:
             raise ValueError('Short passwords are permitted only for explicit local development provisioning.')
-    minimum = 6 if allow_short_local else 12
+    minimum = min_length if min_length is not None else (6 if allow_short_local else 12)
     if not minimum <= len(password) <= 128:
         if allow_short_local:
             raise ValueError('Local development password must contain 6 to 128 characters.')
-        raise ValueError('Password must contain 12 to 128 characters.')
+        raise ValueError(f'Password must contain {minimum} to 128 characters.')
     salt = secrets.token_hex(32)
     digest = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), ITERATIONS).hex()
     return f'pbkdf2_sha256${ITERATIONS}${salt}${digest}'

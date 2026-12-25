@@ -35,15 +35,17 @@ function formatWhatsAppUrl(phone, text = '') {
 function buildCustomerTrackingMessage(order, accessCode, trackingLink, shipment = null) {
   const lines = [
     `Assalam-o-Alaikum ${order.customer_name || 'Customer'},`,
-    `Here are your private AlphaZee order tracking details:`,
+    `Here are your private AlphaZee order details:`,
     `Order Number: ${order.order_number}`,
-    `Access Code: ${accessCode}`,
-    `Track your order here: ${trackingLink}`,
+    `Sign in with your email and password to view live updates: ${trackingLink}`,
   ];
   if (shipment?.tracking_number) {
     lines.push(`Courier: ${shipment.courier_name || shipment.courier_code} (${shipment.tracking_number})`);
   }
-  lines.push('Keep your Access Code private. Thank you for shopping with AlphaZee!');
+  if (accessCode) {
+    lines.push(`Legacy Access Code: ${accessCode}`);
+  }
+  lines.push('Thank you for shopping with AlphaZee!');
   return lines.join('\n');
 }
 
@@ -253,7 +255,7 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
     const storeBase = storefrontHomeUrl();
     const pdpBase = storeBase.endsWith('/') ? storeBase : `${storeBase}/`;
     const trackingBase = storeBase.replace(/\/+$/, '');
-    const trackingLink = `${trackingBase}/track?order=${encodeURIComponent(order.order_number || '')}`;
+    const trackingLink = `${trackingBase}/account/orders/${encodeURIComponent(order.order_number || '')}`;
     const accessSummary = order.access_summary || null;
     const activeGrantCount = accessSummary?.active_grant_count ?? 0;
     const shareMessage = issuedAccessCode
@@ -569,10 +571,10 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
                 </span>
               </div>
               <p class="ord-detail-muted" style="margin-bottom: 10px;">
-                For privacy, codes are hashed in the database. Generate a fresh code to send to the customer via WhatsApp or Email.
+                Customers view live order status by signing into their AlphaZee account. Share the direct order link below, or generate a legacy access code if needed.
               </p>
               <div class="ord-access-meta-row">
-                <span class="ord-detail-muted">Tracking Link</span>
+                <span class="ord-detail-muted">Customer Order Link</span>
                 <div class="ord-access-link-wrap">
                   <code class="ord-access-link-code">${escapeHtml(trackingLink)}</code>
                   <button type="button" class="ord-action-btn" id="ord-access-copy-link" data-tooltip="Copy tracking link" title="Copy tracking link" aria-label="Copy tracking link">

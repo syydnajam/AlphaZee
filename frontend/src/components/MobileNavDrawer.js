@@ -43,7 +43,7 @@ export function createMobileNavDrawer() {
             <polyline points="9 18 15 12 9 6"></polyline>
           </svg>
         </a>
-        <a href="#track" class="mobile-nav-link">Track Order</a>
+        <a href="/account" class="mobile-nav-link" data-nav="/account">My Orders &amp; Account</a>
         <a href="#faq" class="mobile-nav-link">
           <span>FAQ & Support</span>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

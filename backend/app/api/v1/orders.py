@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session, object_session, selectinload
 from app.database import get_db
 from app.dependencies.checkout import require_checkout_enabled
 from app.dependencies.auth import require_trusted_origin
+from app.dependencies.customer_auth import CustomerPrincipal, optional_customer_session
 from app.services.checkout_attempts import (
     CheckoutAttemptClosed, checkout_session_hash, lock_checkout_attempt, mint_checkout_session,
     record_checkout_abandonment, require_checkout_session,
@@ -64,6 +65,7 @@ from app.services.orders import (
     place_order,
     upload_payment_receipt,
 )
+from app.services.customer_portal import CustomerAccountConflictError
 
 router = APIRouter(prefix="/orders", tags=["Storefront Orders"])
 
@@ -271,6 +273,7 @@ def create_customer_order(
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=16, max_length=64,
                                   pattern=r'^[A-Za-z0-9_-]+$'),
     checkout_token: str = Depends(require_checkout_session),
+    customer_principal: CustomerPrincipal | None = Depends(optional_customer_session),
     db: Session = Depends(get_db),
 ) -> OrderCreateResponseSchema:
     if payload.idempotency_key and payload.idempotency_key != idempotency_key:
@@ -295,6 +298,8 @@ def create_customer_order(
         customer_notes=payload.customer_notes,
         idempotency_key=effective_idemp,
         checkout_session_hash=checkout_session_hash(checkout_token),
+        account_password=payload.account_password,
+        authenticated_customer_id=customer_principal.customer.id if customer_principal is not None else None,
         items=[
             OrderItemDTO(variant_id=item.variant_id, quantity=item.quantity)
             for item in payload.items
@@ -318,6 +323,12 @@ def create_customer_order(
                 )),
             )
         )
+    except CustomerAccountConflictError as err:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": err.code, "field": err.field, "message": str(err)},
+        ) from err
     except CheckoutAttemptConflict as err:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(err)) from err
@@ -429,6 +440,11 @@ def _confirm_recovered_checkout(db, response, order, checkout_token) -> OrderCre
              dependencies=[Depends(require_trusted_origin)])
 def access_customer_order(payload: OrderAccessExchangeRequest, request: Request,
                           response: Response, db: Session = Depends(get_db)) -> OrderResponseSchema:
+    if not settings.legacy_public_order_tracking_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Order tracking has moved to your AlphaZee customer account. Please sign in at /login.",
+        )
     order = exchange_access_code(db, order_number=payload.order_number,
                                  code=payload.access_code, request=request, response=response)
     return _order_to_response(order, include_line_media=True)
@@ -544,5 +560,10 @@ def track_order(
     request: Request,
     db: Session = Depends(get_db),
 ) -> OrderResponseSchema:
+    if not settings.legacy_public_order_tracking_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Order tracking has moved to your AlphaZee customer account. Please sign in at /login.",
+        )
     order = require_order_access(db, request, order_number=order_number)
     return _order_to_response(order, include_line_media=True)

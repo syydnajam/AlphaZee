@@ -6,8 +6,9 @@ import { LOGO_ASSETS } from './BrandLogo.js';
 import { createHeaderScroll } from '../utils/headerScroll.js';
 import { FLY_LAND_EVENT, FLY_START_EVENT } from '../utils/flyToCart.js';
 import { getStorefrontTheme, subscribeStorefrontTheme, toggleStorefrontTheme } from '../utils/theme.js';
+import { getCustomerAuthState, subscribeCustomerAuth } from '../utils/customerAuth.js';
 
-const links = [['#featured', 'Shop'], ['#collections', 'Collections'], ['#track', 'Track Order'], ['#reassurance', 'About & Delivery'], ['#faq', 'FAQ']];
+const links = [['#featured', 'Shop'], ['#collections', 'Collections'], ['/account', 'My Orders'], ['#reassurance', 'About & Delivery'], ['#faq', 'FAQ']];
 function Icon({ type }) {
   if (type === 'sun') {
     return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -19,6 +20,11 @@ function Icon({ type }) {
       <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
     </svg>;
   }
+  if (type === 'account') {
+    return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+    </svg>;
+  }
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {type === 'catalog' ? <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></> : type === 'cart' ? <><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18M8 10a4 4 0 0 0 8 0"/></> : <path d="M3 6h18M3 12h18M3 18h18"/>}
   </svg>;
@@ -26,7 +32,7 @@ function Icon({ type }) {
 
 const IDLE_TIMEOUT_MS = 2000;
 
-export function StorefrontHeader({ host, onCart, onMenu, onCatalog, onTrack }) {
+export function StorefrontHeader({ host, onCart, onMenu, onCatalog, onTrack, onAccount }) {
   const [mode, setMode] = useState('top');
   const [count, setCount] = useState(() => cart.getState().count);
   const [caps, setCaps] = useState(() => capabilities.getState());
@@ -35,6 +41,7 @@ export function StorefrontHeader({ host, onCart, onMenu, onCatalog, onTrack }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [catching, setCatching] = useState(false);
   const [theme, setTheme] = useState(() => getStorefrontTheme());
+  const [auth, setAuth] = useState(() => getCustomerAuthState());
   const panel = useRef(null), announcement = useRef(null);
   const controller = useRef(createHeaderScroll());
   const idleTimer = useRef(null);
@@ -50,6 +57,7 @@ export function StorefrontHeader({ host, onCart, onMenu, onCatalog, onTrack }) {
   useEffect(() => cart.subscribe(state => setCount(state.count)), []);
   useEffect(() => capabilities.subscribe(setCaps), []);
   useEffect(() => subscribeStorefrontTheme(setTheme), []);
+  useEffect(() => subscribeCustomerAuth(setAuth), []);
   useEffect(() => {
     let alive = true;
     fetchPublicStoreSettings().then(value => { if (alive) setSettings(value); }).catch(() => {});
@@ -359,10 +367,19 @@ export function StorefrontHeader({ host, onCart, onMenu, onCatalog, onTrack }) {
       <div className="container"><div className="header-inner">
         <div className="header-brand-space" aria-hidden="true"/>
         <nav className="nav-desktop" aria-label="Primary navigation">
-          {links.map(([href, label]) => <a key={href} href={href} id={href === '#track' ? 'nav-track-order' : undefined} className={`nav-link${active === href ? ' is-active' : ''}`} aria-current={active === href ? 'page' : undefined} onClick={href === '#track' ? event => { event.preventDefault(); onTrack?.(); } : undefined}>{label}</a>)}
+          {links.map(([href, label]) => <a key={href} href={href} id={href === '/account' ? 'nav-track-order' : undefined} className={`nav-link${active === href ? ' is-active' : ''}`} aria-current={active === href ? 'page' : undefined} onClick={href === '/account' ? event => { event.preventDefault(); (onAccount || onTrack)?.(); } : undefined}>{label}</a>)}
         </nav>
         <div className="header-actions">
           <button type="button" className="header-action-btn header-theme-btn" id="btn-theme-toggle" aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'} onClick={() => toggleStorefrontTheme()}><Icon type={theme === 'dark' ? 'sun' : 'moon'}/></button>
+          <button type="button" className="header-action-btn header-account-btn" id="btn-account" aria-label={auth.authenticated ? 'My account' : 'Sign in to my account'} title={auth.authenticated ? `Account: ${auth.customer?.full_name || auth.customer?.email || ''}` : 'Sign in / My Orders'} onClick={() => (onAccount || onTrack)?.()}>
+            {auth.authenticated && (auth.customer?.full_name || auth.customer?.email) ? (
+              <span className="header-account-initials">
+                {String(auth.customer.full_name || auth.customer.email).trim().slice(0, 2).toUpperCase()}
+              </span>
+            ) : (
+              <Icon type="account"/>
+            )}
+          </button>
           <button type="button" className="header-action-btn" id="btn-browse-catalog" aria-label="Browse catalog" title="Browse catalog" onClick={onCatalog}><Icon type="catalog"/></button>
           <button type="button" className={`header-action-btn${catching ? ' is-catching' : ''}`} id="btn-cart" aria-label="Open shopping cart" onClick={onCart}><Icon type="cart"/><span className={`cart-count-badge${catching ? ' is-popping' : ''}`} id="header-cart-count" style={{ display: count ? 'flex' : 'none' }}>{count > 99 ? '99+' : count}</span></button>
           <button type="button" className="header-action-btn menu-toggle-btn" id="btn-mobile-menu" aria-label="Toggle mobile menu" aria-expanded={menuOpen} aria-controls="mobile-nav-drawer" onClick={onMenu}><Icon type="menu"/></button>
