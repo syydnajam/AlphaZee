@@ -158,7 +158,7 @@ async function startOverWithDelayedRequest(browser) {
     await route.continue();
   });
   try {
-    await confirmOrder(first, 'SAMPLE HTTPS Delayed');
+    await confirmOrder(first, 'SAMPLE HTTPS Delayed', { phone: '03011234567' });
     await paused;
     const fresh = await context.newPage();
     await fresh.goto(`${origin}/products/${slug}`);
@@ -177,7 +177,7 @@ async function startOverWithDelayedRequest(browser) {
     const rejected = await blocked;
     assert.equal(rejected.status(), 409);
     assert.equal((await rejected.json()).detail.code, 'checkout_attempt_closed');
-    await confirmOrder(fresh, 'SAMPLE HTTPS Edited');
+    await confirmOrder(fresh, 'SAMPLE HTTPS Edited', { phone: '03011234567' });
     await fresh.locator('#cust-auth-form').waitFor({ state: 'visible' });
     await fresh.locator('.cust-auth-order-banner').waitFor({ state: 'visible' });
     assert.equal(submissions, 2);

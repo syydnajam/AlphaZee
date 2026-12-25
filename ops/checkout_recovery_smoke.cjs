@@ -13,11 +13,11 @@ async function openCheckout(page) {
   await page.locator('#checkout-modal').waitFor({ state: 'visible' });
 }
 
-async function confirmOrder(page, buyer) {
+async function confirmOrder(page, buyer, { phone = '03001234567' } = {}) {
   const emailSlug = String(buyer || 'buyer').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   for (const [field, value] of Object.entries({
     'customer-name': buyer,
-    'customer-phone': '03001234567',
+    'customer-phone': phone,
     'customer-email': `${emailSlug}@example.com`,
     'customer-password': 'SamplePassword123',
     'shipping-address-1': 'SAMPLE Street',
