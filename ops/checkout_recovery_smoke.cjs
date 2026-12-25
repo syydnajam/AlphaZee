@@ -14,9 +14,12 @@ async function openCheckout(page) {
 }
 
 async function confirmOrder(page, buyer) {
+  const emailSlug = String(buyer || 'buyer').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   for (const [field, value] of Object.entries({
     'customer-name': buyer,
     'customer-phone': '03001234567',
+    'customer-email': `${emailSlug}@example.com`,
+    'customer-password': 'SamplePassword123',
     'shipping-address-1': 'SAMPLE Street',
     'shipping-city': 'Lahore',
     'shipping-province': 'Punjab',

@@ -111,14 +111,14 @@ async function loseCommittedResponse(browser) {
   await assertProtectedCookie(context, 'order');
   assert.equal(submissions, 1);
   const trackingPath = `${orders}/${restored.order_number}`;
-  assert.equal((await request(fresh, trackingPath)).status, 200);
+  assert.equal((await request(fresh, trackingPath)).status, 410);
 
   const unrelated = await browser.newPage();
   await unrelated.goto(origin);
   assert.equal((await request(unrelated, `${orders}/checkout-session`)).status, 200);
   const recover = { method: 'POST', headers: { 'Idempotency-Key': key } };
   assert.equal((await request(unrelated, `${orders}/recover`, recover)).status, 404);
-  assert.equal((await request(unrelated, trackingPath)).status, 404);
+  assert.equal((await request(unrelated, trackingPath)).status, 410);
   await unrelated.close();
 
   const owner = await browser.newPage();
@@ -133,7 +133,7 @@ async function loseCommittedResponse(browser) {
   });
   assert.equal(revoked.status, 200);
   assert.equal(revoked.data.revoked_grants, 1);
-  assert.equal((await request(fresh, trackingPath)).status, 404);
+  assert.equal((await request(fresh, trackingPath)).status, 410);
   assert.equal((await request(fresh, `${orders}/recover`, recover)).status, 403);
   await owner.close();
   await context.close();
@@ -178,7 +178,8 @@ async function startOverWithDelayedRequest(browser) {
     assert.equal(rejected.status(), 409);
     assert.equal((await rejected.json()).detail.code, 'checkout_attempt_closed');
     await confirmOrder(fresh, 'SAMPLE HTTPS Edited');
-    await fresh.locator('#checkout-access-code').waitFor({ state: 'visible' });
+    await fresh.locator('#cust-auth-form').waitFor({ state: 'visible' });
+    await fresh.locator('.cust-auth-order-banner').waitFor({ state: 'visible' });
     assert.equal(submissions, 2);
   } finally {
     release();

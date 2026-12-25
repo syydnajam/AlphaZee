@@ -77,8 +77,9 @@ const collection = { id: 'sample-nav', slug: 'sample-nav', name: 'SAMPLE collect
           await page.waitForFunction(() => document.querySelector('#btn-mobile-menu').getAttribute('aria-expanded') === 'false');
         } else {
           await page.locator('#nav-track-order').click();
-          await page.locator('#tracking-modal.is-open').waitFor();
-          await page.locator('#tracking-close-btn').click();
+          await page.locator('#cust-auth-form').waitFor();
+          await page.goBack();
+          await page.locator('#header-logo-slot a').waitFor();
         }
         // Keyboard focus must reveal the panel before its controls receive Tab.
         await page.locator('#main-content').click({ position: { x: 10, y: 300 } });
