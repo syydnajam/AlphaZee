@@ -159,7 +159,10 @@ def test_public_order_tracking_endpoint_returns_courier_details(
     client: TestClient,
     db_session: Session,
     setup_catalog_and_supplier: dict,
+    monkeypatch,
 ):
+    from app.config import settings
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     var = setup_catalog_and_supplier["variant"]
 
     order = place_order(

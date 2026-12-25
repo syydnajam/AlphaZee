@@ -336,6 +336,8 @@ def test_receipt_upload_checks_access_before_parsing_multipart(client, monkeypat
 
 
 def test_receipt_upload_and_tracking(client, db_session, admin_client, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     item = _create_catalog_item(db_session, on_hand=5, price_minor=250000)
 
     # 1. Place Bank Transfer order
@@ -439,7 +441,9 @@ def test_receipt_upload_and_tracking(client, db_session, admin_client, monkeypat
                            PaymentReceipt.bank_reference == 'SAMPLE REVOKED')) is None
 
 
-def test_order_access_is_scoped_hashed_and_revocable(client, db_session):
+def test_order_access_is_scoped_hashed_and_revocable(client, db_session, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     from app.models.order_access import OrderAccessGrant
     from app.services.order_access import revoke_order_access
     item = _create_catalog_item(db_session, on_hand=3)
@@ -483,7 +487,9 @@ def test_order_access_is_scoped_hashed_and_revocable(client, db_session):
     assert 429 in attempts
 
 
-def test_owner_assisted_access_recovery_requires_note_and_supports_revoke(admin_client, db_session):
+def test_owner_assisted_access_recovery_requires_note_and_supports_revoke(admin_client, db_session, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     from fastapi.testclient import TestClient
     from app.main import app
     item = _create_catalog_item(db_session, on_hand=2)
@@ -511,7 +517,9 @@ def test_owner_assisted_access_recovery_requires_note_and_supports_revoke(admin_
     assert customer.get(f'/api/v1/orders/{order.order_number}').status_code == 404
 
 
-def test_order_access_pruning_keeps_live_and_revoked_grant_records(client, db_session):
+def test_order_access_pruning_keeps_live_and_revoked_grant_records(client, db_session, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     from datetime import datetime, timedelta, timezone
     from app.models.order_access import OrderAccessAttempt, OrderAccessGrant, OrderAccessSession
     from app.services.order_access import prune_order_access, revoke_order_access

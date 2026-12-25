@@ -303,7 +303,9 @@ def test_explicit_shipping_uses_only_collectible_snapshot(
         assert response.json()['refund_amount']['minor'] == eligible_shipping
 
 
-def test_owner_goodwill_is_audited_private_and_safe_to_retry(db_session, setup_order_with_stock, admin_client):
+def test_owner_goodwill_is_audited_private_and_safe_to_retry(db_session, setup_order_with_stock, admin_client, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     from app.services.order_access import issue_access, cookie_name
 
     order = setup_order_with_stock['order']

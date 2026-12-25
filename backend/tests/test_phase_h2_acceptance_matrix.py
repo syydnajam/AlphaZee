@@ -426,8 +426,10 @@ def test_race_vendor_shortage_vs_checkout_order_placement(test_engine):
 
 
 def test_unauthorized_customer_cannot_read_other_customers_private_receipt(
-    client, db_session, admin_client, configured_bank
+    client, db_session, admin_client, configured_bank, monkeypatch
 ):
+    from app.config import settings
+    monkeypatch.setattr(settings, "legacy_public_order_tracking_enabled", True)
     from tests.test_api_orders import _create_catalog_item
 
     item = _create_catalog_item(db_session, on_hand=5)
