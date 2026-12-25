@@ -165,6 +165,28 @@ test('direct upload resumes the same session and sends only missing blocks to Az
   assert.equal(saved.size, 0);
 });
 
+test('uploadCatalogMedia handles 404 fallback with onQueued and non-blocking waitForReady=false', async () => {
+  install();
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/admin/media/uploads')) {
+      return { ok: false, status: 404, json: async () => ({ detail: 'Not found' }) };
+    }
+    if (String(url).includes('/admin/media/queue')) {
+      return { ok: true, status: 202, json: async () => ({ id: 'job-123', state: 'queued', server_busy: false }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const file = new File(['abcde'], 'sample.jpg', { type: 'image/jpeg', lastModified: 1 });
+  const result = await uploadCatalogMedia(file, {
+    waitForReady: false,
+    onQueued: () => {},
+    onProcessing: () => {},
+  });
+  assert.equal(result.id, 'job-123');
+  assert.equal(result.state, 'queued');
+  assert.equal(result._queuedEndpoint, '/admin/media/queue/job-123');
+});
+
 test('color-first variant builder groups variants by color and generates size variants with batch pricing', async () => {
   const container = install(), calls = [];
   const existingProduct = {

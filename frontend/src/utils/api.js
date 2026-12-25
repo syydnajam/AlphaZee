@@ -238,8 +238,8 @@ export function reorderAdminHeroSlides(payload) { return ownerCatalogWrite('/adm
 export function deleteAdminHeroSlide(id, expectedVersion) { return ownerCatalogWrite(`/admin/media/hero/slides/${encodeURIComponent(id)}/delete`, { expected_version: expectedVersion }); }
 
 // Let the browser set multipart boundaries; transport completion still awaits server acceptance.
-export async function uploadCatalogMedia(file, { signal, onProgress, onProcessing } = {}) {
-  if (!globalThis.crypto?.randomUUID) return uploadOwnerMedia(file, { signal, onProgress });
+export async function uploadCatalogMedia(file, { signal, onProgress, onProcessing, onQueued, waitForReady = true } = {}) {
+  if (!globalThis.crypto?.randomUUID) return uploadOwnerMedia(file, { signal, onProgress, onProcessing, onQueued, waitForReady });
   const storageKey = `alphazee.media-upload:${JSON.stringify([file.name, file.size, file.lastModified])}`;
   const newId = () => crypto.randomUUID().replaceAll('-', '');
   let uploadId;
@@ -266,7 +266,7 @@ export async function uploadCatalogMedia(file, { signal, onProgress, onProcessin
     signal?.throwIfAborted();
     if (error.status === 404) {
       save(null);
-      return uploadOwnerMedia(file, { signal, onProgress, onProcessing, onQueued });
+      return uploadOwnerMedia(file, { signal, onProgress, onProcessing, onQueued, waitForReady });
     }
     if (error.status !== 410 && error.status !== 409) throw error;
     uploadId = newId();
@@ -302,8 +302,13 @@ export async function uploadCatalogMedia(file, { signal, onProgress, onProcessin
     }
     session = await request(`${endpoint}/complete`, { method: 'POST', signal });
   }
+  if (!waitForReady && (session.state === 'queued' || session.state === 'processing')) {
+    save(null);
+    return { ...session, _queuedEndpoint: endpoint };
+  }
   while (session.state === 'queued' || session.state === 'processing') {
-    onProcessing?.();
+    if (session.state === 'queued') onQueued?.(session);
+    else onProcessing?.(session);
     await wait(2000);
     session = await request(endpoint, { signal, cache: 'no-store' });
   }
@@ -312,7 +317,7 @@ export async function uploadCatalogMedia(file, { signal, onProgress, onProcessin
   return session.asset;
 }
 
-export async function uploadOwnerMedia(file, { signal, onProgress, onProcessing, onQueued } = {}) {
+export async function uploadOwnerMedia(file, { signal, onProgress, onProcessing, onQueued, waitForReady = true } = {}) {
   const body = new FormData();
   body.append('file', file);
   let initial;
@@ -356,18 +361,26 @@ export async function uploadOwnerMedia(file, { signal, onProgress, onProcessing,
 
   const jobId = initial?.id;
   if (!jobId) throw new ApiError('Media upload could not be queued');
+  const queueEndpoint = `/admin/media/queue/${encodeURIComponent(jobId)}`;
+  if (!waitForReady && (initial.state === 'queued' || initial.state === 'processing')) {
+    return { ...initial, _queuedEndpoint: queueEndpoint };
+  }
   let status = initial;
   while (status.state === 'queued' || status.state === 'processing') {
     if (status.state === 'queued') onQueued?.(status);
     else onProcessing?.(status);
     await new Promise(resolve => setTimeout(resolve, 1500));
     signal?.throwIfAborted();
-    status = await request(`/admin/media/queue/${encodeURIComponent(jobId)}`, { signal, cache: 'no-store' });
+    status = await request(queueEndpoint, { signal, cache: 'no-store' });
   }
   if (status.state !== 'ready' || !status.asset?.id) {
     throw new ApiError(status.failure_reason || 'Media optimization failed');
   }
   return status.asset;
+}
+
+export async function fetchOwnerMediaUploadStatus(endpoint) {
+  return request(endpoint, { cache: 'no-store' });
 }
 
 let pendingCollectionsRequest = null;

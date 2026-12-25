@@ -2507,6 +2507,52 @@ export function mountCatalogSection(section, container, context) {
     }));
   }
   let afterUpload = null;
+  async function pollQueuedMediaItem(item, endpoint) {
+    while (alive && item.state !== 'accepted' && item.state !== 'failed' && item.state !== 'canceled') {
+      try {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (!alive) return;
+        const job = await api.fetchOwnerMediaUploadStatus(endpoint);
+        if (!alive) return;
+        if (job.state === 'ready' && job.asset?.id) {
+          item.state = 'accepted';
+          item.progress = 100;
+          item.message = 'Saved in library';
+          item.asset = job.asset;
+          renderQueue();
+          if (current()) {
+            try { await afterUpload?.(job.asset); }
+            catch (error) { status(`File was accepted. Library refresh failed: ${error.message}`, true); }
+          }
+          return;
+        }
+        if (job.state === 'failed') {
+          item.state = 'failed';
+          item.retryable = true;
+          item.message = job.failure_reason || 'Media optimization failed';
+          renderQueue();
+          return;
+        }
+        if (job.state === 'queued') {
+          item.state = 'waiting_queue';
+          item.message = job.server_busy
+            ? 'Uploaded — waiting in queue (yielding to live traffic)…'
+            : 'Uploaded — waiting in queue for optimization…';
+        } else if (job.state === 'processing') {
+          item.state = 'processing_bg';
+          item.message = 'Optimizing in background…';
+        }
+        renderQueue();
+      } catch (error) {
+        item.state = 'failed';
+        item.retryable = true;
+        item.message = catalogError(error);
+        renderQueue();
+        return;
+      }
+    }
+  }
+
   async function processQueue(onAccepted) {
     if (onAccepted) afterUpload = onAccepted;
     if (uploading) return;
@@ -2528,19 +2574,34 @@ export function mountCatalogSection(section, container, context) {
         try {
           const accepted = await api.uploadCatalogMedia(item.file, {
             signal: item.controller.signal,
+            waitForReady: false,
             onProgress: percent => { item.progress = percent; renderQueue(); },
             onQueued: st => {
-              item.state = 'queued';
-              item.message = st?.server_busy ? 'Queued (yielding to live traffic)' : 'Queued for optimization';
+              item.state = 'waiting_queue';
+              item.message = st?.server_busy
+                ? 'Uploaded — waiting in queue (yielding to live traffic)…'
+                : 'Uploaded — waiting in queue for optimization…';
               renderQueue();
             },
-            onProcessing: () => { item.state = 'processing'; item.message = 'Optimizing in background'; renderQueue(); },
+            onProcessing: () => { item.state = 'processing_bg'; item.message = 'Optimizing in background…'; renderQueue(); },
           });
-          item.state = 'accepted'; item.progress = 100; item.message = 'Saved in library'; item.asset = accepted;
-          renderQueue();
-          if (current()) {
-            try { await afterUpload?.(accepted); }
-            catch (error) { status(`File was accepted. Library refresh failed: ${error.message}`, true); }
+          if (accepted?._queuedEndpoint) {
+            item.state = accepted.state === 'processing' ? 'processing_bg' : 'waiting_queue';
+            item.progress = 100;
+            item.message = accepted.state === 'processing'
+              ? 'Optimizing in background…'
+              : (accepted.server_busy
+                ? 'Uploaded — waiting in queue (yielding to live traffic)…'
+                : 'Uploaded — waiting in queue for optimization…');
+            renderQueue();
+            pollQueuedMediaItem(item, accepted._queuedEndpoint);
+          } else {
+            item.state = 'accepted'; item.progress = 100; item.message = 'Saved in library'; item.asset = accepted;
+            renderQueue();
+            if (current()) {
+              try { await afterUpload?.(accepted); }
+              catch (error) { status(`File was accepted. Library refresh failed: ${error.message}`, true); }
+            }
           }
         } catch (error) {
           item.state = error.name === 'AbortError' ? 'canceled' : 'failed';
@@ -2549,7 +2610,7 @@ export function mountCatalogSection(section, container, context) {
         }
         finally { controllers.delete(item.controller); item.controller = null; renderQueue(); }
       }
-    } finally { uploading = false; if (current() && section === 'media' && queue.every(item => item.state === 'accepted')) context.setDirty(posterDrafts.size > 0); }
+    } finally { uploading = false; if (current() && section === 'media' && queue.every(item => ['accepted', 'waiting_queue', 'processing_bg'].includes(item.state))) context.setDirty(posterDrafts.size > 0); }
   }
 
   async function loadLibraryAssets({ append = false } = {}) {
