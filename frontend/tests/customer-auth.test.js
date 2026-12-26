@@ -132,3 +132,25 @@ test('api client formats FastAPI 422 array detail messages cleanly', async () =>
     (err) => err.status === 422 && err.message === 'Enter a valid email address.'
   );
 });
+
+test('api client converts raw HTTP statuses and network failures into understandable messages', async () => {
+  installBrowserEnv();
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 502,
+    statusText: 'Bad Gateway',
+    headers: { get: () => 'text/html' },
+    json: async () => { throw new SyntaxError('Unexpected token'); },
+  });
+
+  await assert.rejects(
+    () => customerLogin('ali@example.com', 'Password123'),
+    (err) => err.status === 502 && !/502|API request failed/i.test(err.message)
+  );
+
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(
+    () => customerLogin('ali@example.com', 'Password123'),
+    (err) => err.status === 0 && !/Failed to fetch/i.test(err.message)
+  );
+});

@@ -107,6 +107,60 @@ export class ApiError extends Error {
   }
 }
 
+function friendlyHttpStatusMessage(status) {
+  switch (status) {
+    case 400:
+      return 'Please check the entered details and try again.';
+    case 401:
+      return 'Your session has expired or your credentials are incorrect. Please sign in again.';
+    case 403:
+      return 'You do not have permission for this action, or your session needs a refresh.';
+    case 404:
+      return 'The requested item or record could not be found.';
+    case 408:
+      return 'The request timed out. Please try again.';
+    case 409:
+      return 'This record changed or already exists. Please refresh and try again.';
+    case 410:
+      return 'This link or feature is no longer available.';
+    case 413:
+      return 'The uploaded file is too large. Please choose a smaller file.';
+    case 422:
+      return 'Some of the details entered are invalid. Please review and try again.';
+    case 429:
+      return 'Too many attempts. Please wait a moment and try again.';
+    default:
+      if (status >= 500) {
+        return 'The server is temporarily busy or unavailable. Please try again in a moment.';
+      }
+      return 'Something went wrong while processing your request. Please try again.';
+  }
+}
+
+function humanizeValidationDetail(item) {
+  if (!item || typeof item !== 'object') return null;
+  const rawMsg = String(item.msg || '').replace(/^Value error,\s*/i, '').trim();
+  if (!rawMsg) return null;
+  const loc = Array.isArray(item.loc) ? item.loc.filter((part) => part !== 'body' && part !== 'query') : [];
+  const fieldRaw = loc.length ? String(loc[loc.length - 1]) : '';
+  const fieldLabel = fieldRaw ? fieldRaw.replace(/_/g, ' ') : 'This field';
+  if (/^field required$/i.test(rawMsg)) {
+    return `Please enter ${fieldLabel}.`;
+  }
+  const minMatch = rawMsg.match(/at least (\d+) characters?/i);
+  if (minMatch) {
+    return `${fieldLabel.charAt(0).toUpperCase() + fieldLabel.slice(1)} must be at least ${minMatch[1]} characters.`;
+  }
+  const maxMatch = rawMsg.match(/at most (\d+) characters?/i);
+  if (maxMatch) {
+    return `${fieldLabel.charAt(0).toUpperCase() + fieldLabel.slice(1)} must be at most ${maxMatch[1]} characters.`;
+  }
+  if (/extra inputs are not permitted/i.test(rawMsg)) {
+    return 'One of the submitted fields is not supported.';
+  }
+  return rawMsg;
+}
+
 function uploadTimeoutMessage(status) {
   if (status === 408 || status === 504) {
     return 'Upload timed out. Check whether the file was saved before retrying.';
@@ -164,14 +218,11 @@ async function request(endpoint, options = {}) {
       if (typeof detail === 'string') {
         detailMessage = detail;
       } else if (Array.isArray(detail) && detail.length > 0) {
-        const firstMsg = detail.map((item) => item?.msg).find(Boolean);
-        if (firstMsg) {
-          detailMessage = String(firstMsg).replace(/^Value error,\s*/i, '');
-        }
+        detailMessage = detail.map(humanizeValidationDetail).find(Boolean) || null;
       } else if (detail?.message) {
         detailMessage = detail.message;
       }
-      const message = detailMessage || uploadMessage || `API request failed: ${res.status} ${res.statusText}`;
+      const message = detailMessage || uploadMessage || friendlyHttpStatusMessage(res.status);
       throw new ApiError(message, res.status, errorData);
     }
 
@@ -184,7 +235,12 @@ async function request(endpoint, options = {}) {
     return data;
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    throw new ApiError(err.message || 'Network error while contacting store backend', 0);
+    const rawMsg = String(err?.message || '');
+    const isBrowserNetworkNoise = !rawMsg || /failed to fetch|load failed|networkerror|fetch failed/i.test(rawMsg);
+    const friendlyNetwork = isBrowserNetworkNoise
+      ? 'Unable to reach AlphaZee. Please check your internet connection and try again.'
+      : rawMsg;
+    throw new ApiError(friendlyNetwork, 0);
   }
 }
 

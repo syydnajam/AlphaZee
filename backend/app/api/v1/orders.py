@@ -277,7 +277,7 @@ def create_customer_order(
     db: Session = Depends(get_db),
 ) -> OrderCreateResponseSchema:
     if payload.idempotency_key and payload.idempotency_key != idempotency_key:
-        raise HTTPException(status.HTTP_409_CONFLICT, 'Checkout attempt keys do not match.')
+        raise HTTPException(status.HTTP_409_CONFLICT, 'Your checkout session changed. Please refresh checkout and try again.')
     effective_idemp = idempotency_key
 
     dto = CreateOrderDTO(
@@ -418,7 +418,7 @@ def abandon_checkout(
     order = db.scalar(select(Order).where(Order.idempotency_key == idempotency_key))
     if order is not None:
         if order.checkout_session_hash != session_hash:
-            raise HTTPException(409, 'This checkout attempt belongs to another session.')
+            raise HTTPException(409, 'This checkout session belongs to a different browser or tab. Please start a fresh order.')
         return _confirm_recovered_checkout(db, response, order, checkout_token)
     try:
         record_checkout_abandonment(db, idempotency_key, session_hash)

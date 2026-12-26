@@ -389,7 +389,7 @@ def submit_my_order_return(
 ) -> OrderReturnResponseSchema:
     order = _get_owned_order_or_404(db, principal.customer.id, order_number)
     if payload.order_id != order.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order ID mismatch.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This return request does not match the selected order.")
     try:
         ret = create_return_request(
             db,
