@@ -239,6 +239,7 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
                 id="btn-place-order">
                 Place Order
               </button>
+              <div id="checkout-submit-error" role="alert" class="form-error" style="display: none; margin-top: 8px; text-align: center;"></div>
 
               <div class="checkout-security-notes">
                 <span>🔒 Direct Owner Verified Fulfillment</span>
@@ -349,6 +350,13 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
     if (!sEmail || !sPwd) {
       if (inlineSigninErr) {
         inlineSigninErr.textContent = 'Enter both email and password.';
+        inlineSigninErr.style.display = 'block';
+      }
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sEmail)) {
+      if (inlineSigninErr) {
+        inlineSigninErr.textContent = 'Please enter a valid email address.';
         inlineSigninErr.style.display = 'block';
       }
       return;
@@ -742,8 +750,13 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
     e.preventDefault();
     if (recovering) return;
     const errorBanner = modal.querySelector('#checkout-error-banner');
+    const submitErrorEl = modal.querySelector('#checkout-submit-error');
     const placeBtn = modal.querySelector('#btn-place-order');
     errorBanner.style.display = 'none';
+    if (submitErrorEl) {
+      submitErrorEl.textContent = '';
+      submitErrorEl.style.display = 'none';
+    }
 
     if (!capabilities.getState().checkoutEnabled) {
       errorBanner.textContent = CHECKOUT_UNAVAILABLE;
@@ -814,6 +827,28 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
       clearFieldError(phoneInput, '#error-customer-phone');
     }
 
+    // Validate email & account password when signed out
+    if (!isSignedIn) {
+      if (!customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+        if (emailInput) setFieldError(emailInput, '#error-customer-email', 'Please enter a valid email address for your account.');
+      } else if (emailInput) {
+        clearFieldError(emailInput, '#error-customer-email');
+      }
+
+      if (inlineSigninBox && !inlineSigninBox.hidden) {
+        if (inlineSigninErr) {
+          inlineSigninErr.textContent = 'Sign in above or click "Create new instead" to set a password.';
+          inlineSigninErr.style.display = 'block';
+        }
+        hasValidationError = true;
+        if (!firstInvalidField) firstInvalidField = modal.querySelector('#checkout-signin-email') || inlineSigninBox;
+      } else if (!accountPassword || accountPassword.length < 8) {
+        if (passwordInput) setFieldError(passwordInput, '#error-customer-password', 'Please choose a password of at least 8 characters.');
+      } else if (passwordInput) {
+        clearFieldError(passwordInput, '#error-customer-password');
+      }
+    }
+
     // Validate delivery address
     if (!address1 || address1.length < 5) {
       setFieldError(addressInput, '#error-shipping-address-1', 'Please enter your full delivery address.');
@@ -835,25 +870,13 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
       clearFieldError(provinceInput, '#error-shipping-province');
     }
 
-    // Validate email & account password when signed out
-    if (!isSignedIn) {
-      if (!customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
-        if (emailInput) setFieldError(emailInput, '#error-customer-email', 'Please enter a valid email address for your account.');
-      } else if (emailInput) {
-        clearFieldError(emailInput, '#error-customer-email');
-      }
-
-      if (!accountPassword || accountPassword.length < 8) {
-        if (passwordInput) setFieldError(passwordInput, '#error-customer-password', 'Please choose a password of at least 8 characters.');
-      } else if (passwordInput) {
-        clearFieldError(passwordInput, '#error-customer-password');
-      }
-    }
-
     if (hasValidationError) {
-      errorBanner.textContent = 'Please review the highlighted fields before placing your order.';
-      errorBanner.style.display = 'block';
-      firstInvalidField?.focus();
+      if (submitErrorEl) {
+        submitErrorEl.textContent = 'Please fix the highlighted field above.';
+        submitErrorEl.style.display = 'block';
+      }
+      firstInvalidField?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      firstInvalidField?.focus?.();
       return;
     }
 

@@ -144,7 +144,9 @@ describe('Phase U4: Editorial Cart Drawer, 2-Column Checkout & Tracking Stepper'
     assert.ok(errName.textContent.includes('full name'));
 
     const banner = checkoutView.element.querySelector('#checkout-error-banner');
-    assert.equal(banner.style.display, 'block');
+    assert.equal(banner.style.display, 'none');
+    const submitErr = checkoutView.element.querySelector('#checkout-submit-error');
+    assert.equal(submitErr.style.display, 'block');
   });
 
   it('Order Tracking renders 4-step status progression timeline', async () => {

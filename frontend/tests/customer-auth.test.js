@@ -8,7 +8,7 @@ import {
   setPostCheckoutHandoff,
 } from '../src/utils/customerAuth.js';
 import { createCustomerAuthPage } from '../src/components/CustomerAuthPage.js';
-import { getPendingCheckoutAttempt, submitOrder } from '../src/utils/api.js';
+import { customerLogin, getPendingCheckoutAttempt, submitOrder } from '../src/utils/api.js';
 
 function installBrowserEnv() {
   const doc = createMockElement('document');
@@ -113,4 +113,22 @@ test('submitOrder strips account_password from pending checkout attempt persiste
   const pending = getPendingCheckoutAttempt();
   assert.ok(pending);
   assert.equal(pending.payload.account_password, undefined);
+});
+
+test('api client formats FastAPI 422 array detail messages cleanly', async () => {
+  installBrowserEnv();
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 422,
+    statusText: 'Unprocessable Entity',
+    headers: { get: () => 'application/json' },
+    json: async () => ({
+      detail: [{ type: 'value_error', loc: ['body', 'email'], msg: 'Value error, Enter a valid email address.' }],
+    }),
+  });
+
+  await assert.rejects(
+    () => customerLogin('test@.com', 'Password123'),
+    (err) => err.status === 422 && err.message === 'Enter a valid email address.'
+  );
 });

@@ -160,8 +160,18 @@ async function request(endpoint, options = {}) {
       }
       const detail = errorData?.detail;
       const uploadMessage = options.body instanceof FormData ? uploadTimeoutMessage(res.status) : undefined;
-      const message = typeof detail === 'string' ? detail
-        : detail?.message || uploadMessage || `API request failed: ${res.status} ${res.statusText}`;
+      let detailMessage = null;
+      if (typeof detail === 'string') {
+        detailMessage = detail;
+      } else if (Array.isArray(detail) && detail.length > 0) {
+        const firstMsg = detail.map((item) => item?.msg).find(Boolean);
+        if (firstMsg) {
+          detailMessage = String(firstMsg).replace(/^Value error,\s*/i, '');
+        }
+      } else if (detail?.message) {
+        detailMessage = detail.message;
+      }
+      const message = detailMessage || uploadMessage || `API request failed: ${res.status} ${res.statusText}`;
       throw new ApiError(message, res.status, errorData);
     }
 

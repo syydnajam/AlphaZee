@@ -597,12 +597,24 @@ export function mountCustomerDetailPage(container, customerId, context = {}) {
                 <input type="text" name="full_name" value="${escapeHtml(d.full_name)}" required maxlength="200" />
               </label>
               <label class="cust-detail-page-field">
+                <span>Primary Mobile Number</span>
+                <input type="text" value="${escapeHtml(c.phone || '—')}" readonly aria-readonly="true" title="Primary mobile number submitted at checkout/signup" />
+              </label>
+              <label class="cust-detail-page-field">
                 <span>Email</span>
                 <input type="email" name="email" value="${escapeHtml(d.email)}" maxlength="200" placeholder="customer@example.com" />
               </label>
               <label class="cust-detail-page-field">
                 <span>Alternate Phone</span>
                 <input type="text" name="alternate_phone" value="${escapeHtml(d.alternate_phone)}" maxlength="50" placeholder="03XX-XXXXXXX" />
+              </label>
+              <label class="cust-detail-page-field">
+                <span>City &amp; Province</span>
+                <input type="text" value="${escapeHtml([c.city, c.province, c.postal_code].filter(Boolean).join(', ') || '—')}" readonly aria-readonly="true" />
+              </label>
+              <label class="cust-detail-page-field">
+                <span>Latest Delivery Address</span>
+                <input type="text" value="${escapeHtml([c.last_address_line1, c.last_address_line2].filter(Boolean).join(', ') || defaultAddr?.address_line1 || '—')}" readonly aria-readonly="true" />
               </label>
               <label class="cust-detail-page-field">
                 <span>Risk Flag</span>
