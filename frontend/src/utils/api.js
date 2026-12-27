@@ -475,7 +475,16 @@ let pendingCollectionsRequest = null;
  * Coalesces simultaneous initial boot callers into a single request while letting browser HTTP cache handle freshness.
  * @returns {Promise<{ collections: Array, total: number }>}
  */
-export async function fetchCollections() {
+let pendingFeaturedCollectionsRequest = null;
+
+export async function fetchCollections({ featuredOnly = false } = {}) {
+  if (featuredOnly) {
+    if (pendingFeaturedCollectionsRequest) return pendingFeaturedCollectionsRequest;
+    pendingFeaturedCollectionsRequest = request('/collections?featured_only=true').finally(() => {
+      pendingFeaturedCollectionsRequest = null;
+    });
+    return pendingFeaturedCollectionsRequest;
+  }
   if (pendingCollectionsRequest) return pendingCollectionsRequest;
   pendingCollectionsRequest = request('/collections').finally(() => {
     pendingCollectionsRequest = null;
@@ -496,10 +505,13 @@ export async function fetchStorefrontCapabilities() {
  * @param {AbortSignal|null} [params.signal]
  * @returns {Promise<{ products: Array, total: number, page: number, page_size: number, collection_id: string|null }>}
  */
-export async function fetchProducts({ collectionId = null, page = 1, pageSize = 20, signal = null } = {}) {
+export async function fetchProducts({ collectionId = null, featuredOnly = false, page = 1, pageSize = 20, signal = null } = {}) {
   const query = new URLSearchParams();
   if (collectionId && collectionId !== 'all') {
     query.set('collection_id', collectionId);
+  }
+  if (featuredOnly) {
+    query.set('featured_only', 'true');
   }
   query.set('page', String(page));
   query.set('page_size', String(pageSize));

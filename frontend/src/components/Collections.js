@@ -2,8 +2,9 @@ import { fetchCollections, fetchPublicStoreSettings } from '../utils/api.js';
 import { escapeHtml } from '../utils/dom.js';
 import { mountCardHoverMedia } from '../utils/productMedia.js';
 import { observeAndAnimateCards } from '../utils/catalogMotion.js';
+import { createHorizontalRail } from '../utils/horizontalRail.js';
 
-export function createCollectionsSection(onSelectCollection, { limit = 3, onNavigate } = {}) {
+export function createCollectionsSection(onSelectCollection, { limit = null, onNavigate } = {}) {
   const section = document.createElement('section');
   section.className = 'section';
   section.id = 'collections';
@@ -12,17 +13,29 @@ export function createCollectionsSection(onSelectCollection, { limit = 3, onNavi
   container.className = 'container';
 
   container.innerHTML = `
-    <div class="section-header">
-      <h2 class="section-title">Shop by collection</h2>
-      <p class="section-subtitle">A place for every part of your wardrobe.</p>
+    <div class="section-header section-header-with-controls">
+      <div>
+        <h2 class="section-title">Shop by collection</h2>
+        <p class="section-subtitle">A place for every part of your wardrobe.</p>
+      </div>
+      <div class="horizontal-rail-controls" id="collections-rail-controls" hidden>
+        <button type="button" class="rail-nav-btn" id="collections-rail-prev" aria-label="Scroll collections left" title="Previous">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button type="button" class="rail-nav-btn" id="collections-rail-next" aria-label="Scroll collections right" title="Next">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
     </div>
 
-    <div class="collections-grid" id="collections-grid-container">
-      <!-- Rendered dynamically -->
+    <div class="horizontal-rail-wrap" id="collections-rail-wrap">
+      <div class="collections-grid horizontal-rail-track collections-rail-track" id="collections-grid-container">
+        <!-- Rendered dynamically -->
+      </div>
     </div>
 
     <div id="collections-more-container" style="display: flex; justify-content: center; margin-top: 32px;">
-      <!-- More collections button rendered when total > limit -->
+      <!-- Explore all collections button -->
     </div>
   `;
 
@@ -43,11 +56,22 @@ export function createCollectionsSection(onSelectCollection, { limit = 3, onNavi
 
   const grid = container.querySelector('#collections-grid-container');
   const moreContainer = container.querySelector('#collections-more-container');
+  const rail = createHorizontalRail(grid, {
+    prevBtn: container.querySelector('#collections-rail-prev'),
+    nextBtn: container.querySelector('#collections-rail-next'),
+    controlsEl: container.querySelector('#collections-rail-controls'),
+    wrapperEl: container.querySelector('#collections-rail-wrap'),
+  });
 
   async function loadCollections() {
     try {
-      const res = await fetchCollections();
-      const list = Array.isArray(res) ? res : (Array.isArray(res?.collections) ? res.collections : []);
+      const featRes = await fetchCollections({ featuredOnly: true });
+      const featList = Array.isArray(featRes) ? featRes : (Array.isArray(featRes?.collections) ? featRes.collections : []);
+      let list = featList;
+      if (!list || list.length === 0) {
+        const allRes = await fetchCollections();
+        list = Array.isArray(allRes) ? allRes : (Array.isArray(allRes?.collections) ? allRes.collections : []);
+      }
       if (!list || list.length === 0) {
         grid.innerHTML = `
           <div class="catalog-status-box" style="grid-column: 1 / -1;">
@@ -56,10 +80,11 @@ export function createCollectionsSection(onSelectCollection, { limit = 3, onNavi
           </div>
         `;
         if (moreContainer) moreContainer.innerHTML = '';
+        rail.refresh();
         return;
       }
 
-      const displayList = (limit && list.length > limit) ? list.slice(0, limit) : list;
+      const displayList = limit ? list.slice(0, limit) : list;
 
       grid.innerHTML = displayList.map(col => {
         const safeName = escapeHtml(col.name);
@@ -99,24 +124,21 @@ export function createCollectionsSection(onSelectCollection, { limit = 3, onNavi
       });
 
       observeAndAnimateCards(section, '.collection-card');
+      rail.refresh();
 
       if (moreContainer) {
-        if (limit && list.length > limit) {
-          moreContainer.innerHTML = `
-            <a href="/collections" class="btn btn-secondary btn-more-collections" id="btn-more-collections" style="min-width: 220px;">
-              View all collections (${list.length}) →
-            </a>
-          `;
-          moreContainer.querySelector('#btn-more-collections')?.addEventListener('click', (e) => {
-            if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
-            e.preventDefault();
-            if (onNavigate) {
-              onNavigate('/collections');
-            }
-          });
-        } else {
-          moreContainer.innerHTML = '';
-        }
+        moreContainer.innerHTML = `
+          <a href="/collections" class="btn btn-secondary btn-more-collections" id="btn-more-collections" style="min-width: 220px;">
+            Explore all collections →
+          </a>
+        `;
+        moreContainer.querySelector('#btn-more-collections')?.addEventListener('click', (e) => {
+          if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
+          e.preventDefault();
+          if (onNavigate) {
+            onNavigate('/collections');
+          }
+        });
       }
 
       grid.querySelectorAll('.collection-card').forEach(card => {
@@ -149,5 +171,6 @@ export function createCollectionsSection(onSelectCollection, { limit = 3, onNavi
   loadCollections();
 
   section.reload = loadCollections;
+  section.destroy = () => rail.destroy();
   return section;
 }

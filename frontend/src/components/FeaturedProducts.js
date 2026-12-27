@@ -3,6 +3,7 @@ import { formatDisplayPrice, extractPriceMinor } from '../utils/money.js';
 import { escapeHtml, sanitizeMediaUrl } from '../utils/dom.js';
 import { mountCardHoverMedia } from '../utils/productMedia.js';
 import { animateCatalogCards, observeAndAnimateCards } from '../utils/catalogMotion.js';
+import { createHorizontalRail } from '../utils/horizontalRail.js';
 
 export function createFeaturedProducts(onOpenProductModal, { preview = false, pageSize: customPageSize = null, onNavigate } = {}) {
   const section = document.createElement('section');
@@ -19,7 +20,7 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
   } catch {}
 
   let currentPage = 1;
-  const pageSize = customPageSize || (preview ? 6 : 12);
+  const pageSize = customPageSize || (preview ? 24 : 12);
   let totalProducts = 0;
   let isLoading = false;
   let isLoadingMore = false;
@@ -33,11 +34,21 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
   container.className = 'container';
 
   container.innerHTML = `
-    <div class="section-header" style="display: flex; flex-direction: column; gap: 16px;">
+    <div class="section-header ${preview ? 'section-header-with-controls' : ''}" style="${preview ? '' : 'display: flex; flex-direction: column; gap: 16px;'}">
       <div>
         <h2 class="section-title">The current edit</h2>
         <p class="section-subtitle">${preview ? 'A curated selection of our latest pieces.' : 'Find a piece that feels like you. Choose a collection, then explore the details.'}</p>
       </div>
+      ${preview ? `
+        <div class="horizontal-rail-controls" id="products-rail-controls" hidden>
+          <button type="button" class="rail-nav-btn" id="products-rail-prev" aria-label="Scroll featured pieces left" title="Previous">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button type="button" class="rail-nav-btn" id="products-rail-next" aria-label="Scroll featured pieces right" title="Next">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+      ` : ''}
       
       <!-- Category Filter Tabs & Sorting Controls -->
       <div class="catalog-controls-bar" ${preview ? 'style="display: none;"' : ''}>
@@ -57,9 +68,17 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
       </div>
     </div>
 
-    <div class="products-grid" id="products-grid-container">
-      <!-- Rendered dynamically -->
-    </div>
+    ${preview ? `
+      <div class="horizontal-rail-wrap" id="products-rail-wrap">
+        <div class="products-grid horizontal-rail-track products-rail-track" id="products-grid-container">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+    ` : `
+      <div class="products-grid" id="products-grid-container">
+        <!-- Rendered dynamically -->
+      </div>
+    `}
 
     <div class="pagination-container" id="pagination-container" style="display: flex; justify-content: center; margin-top: 32px;">
       <!-- Load more button rendered dynamically -->
@@ -87,6 +106,12 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
   const tabsContainer = container.querySelector('#filter-tabs-container');
   const paginationContainer = container.querySelector('#pagination-container');
   const sortSelect = container.querySelector('#catalog-sort');
+  const rail = preview ? createHorizontalRail(grid, {
+    prevBtn: container.querySelector('#products-rail-prev'),
+    nextBtn: container.querySelector('#products-rail-next'),
+    controlsEl: container.querySelector('#products-rail-controls'),
+    wrapperEl: container.querySelector('#products-rail-wrap'),
+  }) : null;
   if (sortSelect) {
     sortSelect.value = activeSort;
     sortSelect.addEventListener('change', () => {
@@ -294,6 +319,7 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
     }
     if (preview && animateStartIndex === 0) {
       observeAndAnimateCards(section, '.product-card');
+      rail?.refresh();
     } else {
       animateCatalogCards(grid.querySelectorAll('.product-card'), { startIndex: animateStartIndex });
     }
@@ -327,11 +353,21 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
     const thisReqId = ++activeRequestId;
 
     try {
-      const res = await fetchProducts({
+      let res = await fetchProducts({
         collectionId: activeCategory === 'all' ? null : activeCategory,
+        featuredOnly: preview,
         page: currentPage,
         pageSize,
       });
+
+      if (preview && (!res?.products || res.products.length === 0)) {
+        res = await fetchProducts({
+          collectionId: null,
+          featuredOnly: false,
+          page: 1,
+          pageSize: 8,
+        });
+      }
 
       if (thisReqId !== activeRequestId) return; // Discard stale response
 
@@ -373,6 +409,9 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
     reload: () => {
       loadCollections();
       loadProducts({ reset: true });
+    },
+    destroy: () => {
+      rail?.destroy();
     }
   };
 }

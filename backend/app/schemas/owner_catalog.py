@@ -41,6 +41,7 @@ class ProductFields(Command):
     care: str | None = Field(default=None, max_length=5000)
     sizing: str | None = Field(default=None, max_length=5000)
     badge: str | None = Field(default=None, max_length=100)
+    is_featured: bool = False
     is_hero: bool = False
     hero_order: int | None = Field(default=None, ge=0, le=2147483647)
     hero_benefit: str | None = Field(default=None, max_length=2000)
@@ -83,6 +84,7 @@ class CollectionCreate(Command):
     description: str | None = Field(default=None, max_length=5000)
     display_order: int = Field(default=0, ge=0, le=2147483647)
     is_active: bool = True
+    is_featured: bool = False
     image_media_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     hover_image_media_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     focal_x: int | None = Field(default=None, ge=0, le=100)
@@ -110,6 +112,7 @@ class CollectionUpdate(Command):
     description: str | None = Field(default=None, max_length=5000)
     display_order: int | None = Field(default=None, ge=0, le=2147483647)
     is_active: bool | None = None
+    is_featured: bool | None = None
     image_media_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     hover_image_media_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     focal_x: int | None = Field(default=None, ge=0, le=100)

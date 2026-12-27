@@ -108,6 +108,7 @@ class CollectionSchema(BaseModel):
     hover_focal_y: int = 50
     hover_zoom_scale: float = 1.0
     display_order: int
+    is_featured: bool = False
     product_count: Optional[int] = None
 
 
@@ -163,6 +164,7 @@ class ProductSummarySchema(BaseModel):
     hover_focal_y: int = 50
     hover_zoom_scale: float = 1.0
     badge: Optional[str] = None
+    is_featured: bool = False
     is_hero: bool
     image_alt: str = ''
     availability: str = 'unknown'
@@ -214,6 +216,7 @@ class HeroProductSchema(BaseModel):
     image_url: Optional[str] = None
     hover_image_url: Optional[str] = None
     badge: Optional[str] = None
+    is_featured: bool = False
     is_hero: bool = True
     image_alt: str = ''
     availability: str = 'unknown'
@@ -275,6 +278,7 @@ class ProductDetailSchema(BaseModel):
     image_url: Optional[str] = None
     hover_image_url: Optional[str] = None
     badge: Optional[str] = None
+    is_featured: bool = False
     is_hero: bool
     hero: Optional[HeroMetaSchema] = None
     variants: list[VariantSchema]

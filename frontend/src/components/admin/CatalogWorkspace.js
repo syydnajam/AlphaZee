@@ -481,6 +481,7 @@ export function mountCatalogSection(section, container, context) {
             <div class="catalog-card-info">
               <div class="catalog-card-top-row">
                 <span class="catalog-status-badge ${statusClass}">${statusLabel}</span>
+                ${p.is_featured ? '<span class="catalog-status-badge status-featured">Featured</span>' : ''}
                 <span class="catalog-variants-count">${p.variants?.length || 0} variant${(p.variants?.length || 0) === 1 ? '' : 's'}</span>
               </div>
               <h3 class="catalog-card-title" title="${esc(displayTitle)}">${esc(displayTitle)}</h3>
@@ -1212,6 +1213,14 @@ export function mountCatalogSection(section, container, context) {
               </div>
 
               <div class="form-row">
+                <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; color: #fff; cursor: pointer;">
+                  <input type="checkbox" name="is_featured" id="catalog-product-is-featured" ${product.is_featured ? 'checked' : ''}>
+                  <span>Feature on Homepage</span>
+                </label>
+                <p class="field-help-text">Display this product in the Homepage horizontal featured rail (separate from the top Hero Banner).</p>
+              </div>
+
+              <div class="form-row">
                 <label class="section-sublabel">Who manages this product's inventory?</label>
                 <div class="stock-source-options">
                   <label class="stock-source-card ${(product.stock_management_source || 'alphazee_managed') === 'alphazee_managed' ? 'is-selected' : ''}">
@@ -1463,6 +1472,7 @@ export function mountCatalogSection(section, container, context) {
         if (productSlugCtl.isAuto()) fields.slug = null;
         fields.collection_ids = selectedColIds;
         fields.collection_id = selectedColIds[0] || null;
+        fields.is_featured = Boolean(form.querySelector('[name="is_featured"]')?.checked);
         fields.is_hero = Boolean(product.is_hero);
         fields.hero_order = product.hero_order ?? null;
         fields.hero_benefit = product.hero_benefit ?? null;
@@ -1818,6 +1828,7 @@ export function mountCatalogSection(section, container, context) {
             <div class="catalog-card-info">
               <div class="catalog-card-top-row">
                 <span class="catalog-status-badge ${c.is_active ? 'status-published' : 'status-archived'}">${c.is_active ? 'Active' : 'Inactive'}</span>
+                ${c.is_featured ? '<span class="catalog-status-badge status-featured">Featured</span>' : ''}
                 <span class="catalog-variants-count">${prodCount} product${prodCount === 1 ? '' : 's'}</span>
               </div>
               <h3 class="catalog-card-title" title="${esc(c.name)}">${esc(c.name)}</h3>
@@ -2252,9 +2263,12 @@ export function mountCatalogSection(section, container, context) {
           </div>
         </div>
 
-        <div style="margin-top: 14px;">
+        <div style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 18px;">
           <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; color: #fff; cursor: pointer;">
             <input name="is_active" id="catalog-col-is-active" type="checkbox" ${collection.is_active ? 'checked' : ''}> Active collection (visible to customers)
+          </label>
+          <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; color: #fff; cursor: pointer;">
+            <input name="is_featured" id="catalog-col-is-featured" type="checkbox" ${collection.is_featured ? 'checked' : ''}> Feature on Homepage (horizontal rail)
           </label>
         </div>
 
@@ -2435,6 +2449,7 @@ export function mountCatalogSection(section, container, context) {
           slug: collectionSlugCtl.isAuto() ? null : (value(form, 'slug').trim() || null),
           description: value(form, 'description').trim() || null,
           is_active: form.querySelector('[name="is_active"]').checked,
+          is_featured: Boolean(form.querySelector('[name="is_featured"]')?.checked),
           focal_x: colFocalX,
           focal_y: colFocalY,
           zoom_scale: colZoom,

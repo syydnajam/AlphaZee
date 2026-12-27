@@ -151,6 +151,7 @@ def _build_product_summary(product, availability=None) -> ProductSummarySchema:
         hover_focal_y=framing['hover_focal_y'],
         hover_zoom_scale=framing['hover_zoom_scale'],
         badge=product.badge,
+        is_featured=bool(getattr(product, 'is_featured', False)),
         is_hero=product.is_hero,
         min_price=CurrencyAmount.from_minor(min_minor) if min_minor is not None else None,
         image_alt=primary_alt(product),
@@ -171,6 +172,7 @@ def _build_hero_product(product, availability=None) -> HeroProductSchema:
         image_url=urls['image_url'],
         hover_image_url=urls.get('hover_image_url'),
         badge=product.badge,
+        is_featured=bool(getattr(product, 'is_featured', False)),
         is_hero=product.is_hero,
         hero_order=product.hero_order,
         hero_benefit=product.hero_benefit,
@@ -217,6 +219,7 @@ def _build_product_detail(product, db=None) -> ProductDetailSchema:
         image_url=urls['image_url'],
         hover_image_url=urls.get('hover_image_url'),
         badge=product.badge,
+        is_featured=bool(getattr(product, 'is_featured', False)),
         is_hero=product.is_hero,
         hero=hero,
         short_description=product.short_description,
@@ -240,11 +243,15 @@ def _build_product_detail(product, db=None) -> ProductDetailSchema:
         "Inactive collections are excluded."
     ),
 )
-def list_collections(request: Request, db: Session = Depends(get_db)):
+def list_collections(
+    request: Request,
+    db: Session = Depends(get_db),
+    featured_only: bool = Query(default=False, description="When true, return only collections featured on the homepage."),
+):
     def compute() -> CollectionListResponse:
         from sqlalchemy import func, select
         from app.models.catalog import ProductCollection, Product
-        collections = get_active_collections(db)
+        collections = get_active_collections(db, featured_only=featured_only)
         counts = dict(db.execute(
             select(ProductCollection.collection_id, func.count(ProductCollection.product_id))
             .join(Product, Product.id == ProductCollection.product_id)
@@ -267,6 +274,7 @@ def list_collections(request: Request, db: Session = Depends(get_db)):
                     hover_focal_y=c.hover_focal_y if getattr(c, 'hover_focal_y', None) is not None else 50,
                     hover_zoom_scale=c.hover_zoom_scale if getattr(c, 'hover_zoom_scale', None) is not None else 1.0,
                     display_order=c.display_order,
+                    is_featured=bool(getattr(c, 'is_featured', False)),
                     product_count=counts.get(c.id, 0),
                 )
                 for c in collections
@@ -274,10 +282,11 @@ def list_collections(request: Request, db: Session = Depends(get_db)):
             total=len(collections),
         )
 
+    feat_flag = "feat" if featured_only else "all"
     return _cached_public_json(
         request=request,
         db=db,
-        key_fn=lambda scope: cache.cust_key(scope, "cols", cache.get_epochs_for_scope(scope, "cat")[0]),
+        key_fn=lambda scope: cache.cust_key(scope, "cols", cache.get_epochs_for_scope(scope, "cat")[0], feat_flag),
         ttl_seconds=_COLLECTIONS_CACHE_TTL,
         compute_fn=compute,
         dump_fn=lambda m: m.model_dump_json().encode("utf-8"),
@@ -305,6 +314,10 @@ def list_products(
         default=None,
         description="Filter by collection ID (e.g. 'essentials').",
     ),
+    featured_only: bool = Query(
+        default=False,
+        description="When true, return only products featured on the homepage.",
+    ),
     page: int = Query(default=1, ge=1, description="Page number, 1-indexed."),
     page_size: int = Query(
         default=DEFAULT_PAGE_SIZE,
@@ -314,10 +327,11 @@ def list_products(
     ),
 ):
     col_digest = hashlib.sha256((collection_id or "*").encode("utf-8")).hexdigest()[:16]
+    feat_flag = "feat" if featured_only else "all"
 
     def compute() -> ProductListResponse:
         products, total = get_active_products(
-            db, collection_id=collection_id, page=page, page_size=page_size
+            db, collection_id=collection_id, featured_only=featured_only, page=page, page_size=page_size
         )
         availability = public_availability(db, [v for p in products for v in p.variants if v.is_active])
         return ProductListResponse(
@@ -330,7 +344,7 @@ def list_products(
 
     def key_fn(scope: str) -> str:
         cat_ep, stock_ep = cache.get_epochs_for_scope(scope, "cat", "stock")
-        return cache.cust_key(scope, "prods", cat_ep, stock_ep, col_digest, str(page), str(page_size))
+        return cache.cust_key(scope, "prods", cat_ep, stock_ep, col_digest, feat_flag, str(page), str(page_size))
 
     return _cached_public_json(
         request=request,

@@ -180,12 +180,12 @@ export function initApp() {
     onNavigate: (url) => navigate(url),
   });
 
-  // Homepage preview of products: 6 products, no filter tabs, no sort, with "Explore all pieces" button
+  // Homepage featured products: horizontal rail of featured pieces, with "Explore all pieces" button
   const featuredProducts = createFeaturedProducts((productOrSlug) => {
     productModal.open(productOrSlug);
   }, {
     preview: true,
-    pageSize: 6,
+    pageSize: 24,
     onNavigate: (url) => navigate(url),
   });
 
@@ -193,11 +193,11 @@ export function initApp() {
     productModal.open(slugOrId);
   });
 
-  // Homepage collections: max 3 collections, with "View all collections" button if > 3
+  // Homepage featured collections: horizontal rail of featured collections, with "Explore all collections" button
   const collections = createCollectionsSection((slugOrId) => {
     navigate(`/collections/${encodeURIComponent(slugOrId)}`);
   }, {
-    limit: 3,
+    limit: null,
     onNavigate: (url) => navigate(url),
   });
 

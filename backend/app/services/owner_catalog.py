@@ -138,7 +138,7 @@ def product_response(product):
     return {field: getattr(product, field) for field in (
         'id', 'title', 'slug', 'collection_id', 'status', 'edit_version', 'archived_at',
         'description', 'short_description', 'material', 'care', 'sizing', 'badge',
-        'is_hero', 'hero_order', 'hero_benefit', 'image_url', 'hover_image_url', 'hero_image_url',
+        'is_featured', 'is_hero', 'hero_order', 'hero_benefit', 'image_url', 'hover_image_url', 'hero_image_url',
         'hero_video_url', 'hero_poster_url', 'stock_management_source', 'vendor_id',
         'created_at', 'updated_at')} | {
         'collection_ids': product.collection_ids,
@@ -167,7 +167,7 @@ def product_response(product):
 
 def collection_response(collection):
     return {field: getattr(collection, field) for field in
-            ('id', 'name', 'slug', 'description', 'display_order', 'is_active', 'edit_version', 'image_url', 'image_media_id', 'hover_image_url', 'hover_image_media_id', 'focal_x', 'focal_y', 'zoom_scale', 'hover_focal_x', 'hover_focal_y', 'hover_zoom_scale')}
+            ('id', 'name', 'slug', 'description', 'display_order', 'is_active', 'is_featured', 'edit_version', 'image_url', 'image_media_id', 'hover_image_url', 'hover_image_media_id', 'focal_x', 'focal_y', 'zoom_scale', 'hover_focal_x', 'hover_focal_y', 'hover_zoom_scale')}
 
 
 def apply_product(db: Session, product, data, *, actor_user_id: uuid.UUID | None = None):

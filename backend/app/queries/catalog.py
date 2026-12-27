@@ -36,13 +36,12 @@ DEFAULT_PAGE_SIZE = 20
 # ── Collections ────────────────────────────────────────────────────────────────
 
 
-def get_active_collections(db: Session) -> list[Collection]:
-    """Return all active collections ordered by display_order ASC, then name."""
-    stmt = (
-        select(Collection)
-        .where(Collection.is_active.is_(True))
-        .order_by(Collection.display_order.asc(), Collection.name.asc())
-    )
+def get_active_collections(db: Session, *, featured_only: bool = False) -> list[Collection]:
+    """Return active collections (optionally filtered to is_featured) ordered by display_order ASC, then name."""
+    stmt = select(Collection).where(Collection.is_active.is_(True))
+    if featured_only:
+        stmt = stmt.where(Collection.is_featured.is_(True))
+    stmt = stmt.order_by(Collection.display_order.asc(), Collection.name.asc())
     return list(db.scalars(stmt).all())
 
 
@@ -53,6 +52,7 @@ def get_active_products(
     db: Session,
     *,
     collection_id: str | None = None,
+    featured_only: bool = False,
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
 ) -> tuple[list[Product], int]:
@@ -77,6 +77,8 @@ def get_active_products(
             or_(Product.collection_id.is_(None), Collection.is_active.is_(True)),
         )
     )
+    if featured_only:
+        base_stmt = base_stmt.where(Product.is_featured.is_(True))
     if collection_id:
         target_col_ids = select(Collection.id).where(
             Collection.is_active.is_(True),

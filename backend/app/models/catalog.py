@@ -108,6 +108,9 @@ class Collection(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     """Inactive collections and their products are excluded from public API responses."""
 
+    is_featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
+    """True if this collection appears in the homepage horizontal featured rail."""
+
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     """Lower numbers appear first in collection listings."""
 
@@ -181,6 +184,9 @@ class Product(Base):
 
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     """Inactive products are excluded from public API responses."""
+
+    is_featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('false'))
+    """True if this product appears in the homepage horizontal featured rail."""
 
     # Hero / carousel presentation metadata
     is_hero: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
