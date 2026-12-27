@@ -70,6 +70,8 @@ class VendorStockItem(BaseModel):
     color: Optional[str] = None
     allocated_on_hand: int
     held_quantity: int
+    order_held_quantity: int = 0
+    cart_held_quantity: int = 0
     available_quantity: int
     version: int
     last_updated_at: Optional[datetime] = None
@@ -96,6 +98,8 @@ class VendorStockCountUpdateResponse(BaseModel):
     variant_id: int
     allocated_on_hand: int
     held_quantity: int
+    order_held_quantity: int = 0
+    cart_held_quantity: int = 0
     available_quantity: int
     version: int
     shortage_detected: bool = False

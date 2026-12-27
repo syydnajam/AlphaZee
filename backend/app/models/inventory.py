@@ -22,6 +22,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -419,5 +420,96 @@ class StockReservation(Base):
         return (
             f"<StockReservation id={self.id} sv_id={self.supplier_variant_id} "
             f"order_line={self.order_line_id} qty={self.quantity} stage={self.stage!r}>"
+        )
+
+
+class CartHold(Base):
+    """
+    Time-limited cart reservation held by an active storefront shopper session.
+
+    Deduplicated per (session_hash, supplier_variant_id) so cart quantity updates
+    upsert cleanly. Expired rows (expires_at <= now()) are ignored by availability
+    queries and purged by the background sweeper or concurrent mutations.
+    """
+
+    __tablename__ = "cart_holds"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_cart_holds_quantity_positive"),
+        UniqueConstraint("session_hash", "supplier_variant_id", name="uq_cart_holds_session_sv"),
+        Index("idx_cart_holds_session_hash", "session_hash"),
+        Index("idx_cart_holds_sv_id", "supplier_variant_id"),
+        Index("idx_cart_holds_variant_id", "variant_id"),
+        Index("idx_cart_holds_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+
+    session_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("customers.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    supplier_variant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("supplier_variants.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    variant_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("variants.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    quantity: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+
+    extended_once: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=text("now()"),
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=text("now()"),
+    )
+
+    supplier_variant = relationship("SupplierVariant")
+    variant = relationship("Variant")
+
+    def __repr__(self) -> str:
+        return (
+            f"<CartHold id={self.id} sv_id={self.supplier_variant_id} "
+            f"variant_id={self.variant_id} qty={self.quantity} expires_at={self.expires_at}>"
         )
 

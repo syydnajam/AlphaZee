@@ -6,6 +6,7 @@ import { storeConfig } from '../data/store-config.js';
 import { formatPkr } from '../utils/money.js';
 import { getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeLogistics.js';
 import { escapeHtml, createSafeImageElement } from '../utils/dom.js';
+import { formatHoldCountdown } from '../utils/stockStatus.js';
 import { abandonPendingOrder, fetchCheckoutQuote, submitOrder, uploadReceiptFile, validateCoupon, recoverPendingOrder, getPendingCheckoutAttempt, ApiError } from '../utils/api.js';
 import { getStoredUtmParams } from '../utils/utm.js';
 import { trackFunnelEvent } from '../utils/funnelTracker.js';
@@ -670,6 +671,15 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
         const metaParts = [];
         if (item.size) metaParts.push(`Size: ${escapeHtml(item.size)}`);
         if (item.color) metaParts.push(`Color: ${escapeHtml(item.color)}`);
+        const holdInfo = formatHoldCountdown(item.hold_expires_at, Date.now(), item.hold_expired);
+        const holdHtml = holdInfo.status === 'expired'
+          ? `<div class="hold-timer-expired-row" data-hold-variant="${escapeHtml(String(item.variant_id))}">
+              <span class="hold-timer-pill hold-timer-expired">${escapeHtml(holdInfo.label)}</span>
+              <button type="button" class="btn-rereserve-item" data-variant-id="${escapeHtml(String(item.variant_id))}">Re-reserve</button>
+            </div>`
+          : (holdInfo.status !== 'none'
+            ? `<span class="hold-timer-pill hold-timer-${holdInfo.status} price-tabular" data-hold-variant="${escapeHtml(String(item.variant_id))}">${escapeHtml(holdInfo.label)}</span>`
+            : '');
 
         return `
           <div class="checkout-item-row" data-variant-id="${item.variant_id}">
@@ -677,6 +687,7 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
             <div class="checkout-item-details">
               <div class="checkout-item-title">${escapeHtml(item.title)} <span style="font-weight: 400; color: var(--color-text-muted);">× ${item.quantity}</span></div>
               <div class="checkout-item-meta">${metaParts.join(' • ')}</div>
+              ${holdHtml}
             </div>
             <div class="checkout-item-line-total price-tabular">${itemTotal}</div>
           </div>
@@ -695,6 +706,14 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
             })
           );
         }
+      });
+      itemsList.querySelectorAll('.btn-rereserve-item').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const vid = btn.dataset.variantId;
+          btn.disabled = true;
+          btn.textContent = 'Checking...';
+          await cart.rereserveItem(vid);
+        });
       });
     }
   }
@@ -1216,6 +1235,41 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
     resolvePreviousOrder(pending => submitOrder(pending.payload, pending.key), 'Retrying your previous order…'));
   modal.querySelector('#checkout-start-over').addEventListener('click', () =>
     resolvePreviousOrder(pending => abandonPendingOrder(pending.key), 'Checking whether the previous attempt can be closed…'));
+  let checkoutHoldTicker = null;
+
+  function startCheckoutHoldTicker() {
+    stopCheckoutHoldTicker();
+    if (typeof setInterval === 'undefined') return;
+    checkoutHoldTicker = setInterval(() => {
+      const state = cart.getState();
+      const now = Date.now();
+      let needsFullRender = false;
+      for (const item of state.items) {
+        if (!item.hold_expires_at && !item.hold_expired) continue;
+        const holdInfo = formatHoldCountdown(item.hold_expires_at, now, item.hold_expired);
+        const pill = modal.querySelector(`#checkout-items-list .hold-timer-pill[data-hold-variant="${String(item.variant_id)}"]`);
+        if (holdInfo.status === 'expired' && !item.hold_expired) {
+          item.hold_expired = true;
+          needsFullRender = true;
+        } else if (pill && holdInfo.status !== 'none') {
+          pill.className = `hold-timer-pill hold-timer-${holdInfo.status} price-tabular`;
+          pill.textContent = holdInfo.label;
+        }
+      }
+      if (needsFullRender) {
+        renderCartState(cart.getState());
+      }
+    }, 1000);
+    if (typeof checkoutHoldTicker?.unref === 'function') checkoutHoldTicker.unref();
+  }
+
+  function stopCheckoutHoldTicker() {
+    if (checkoutHoldTicker) {
+      clearInterval(checkoutHoldTicker);
+      checkoutHoldTicker = null;
+    }
+  }
+
   function open() {
     if (savedCheckoutContent) {
       modal.querySelector('#checkout-body-content').replaceChildren(...savedCheckoutContent);
@@ -1229,8 +1283,10 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
     overlay.open();
     applyCustomerAuthToForm({ autofillFields: true });
     trackFunnelEvent('checkout_start');
+    cart.extendHoldsIfNeeded();
     cart.reconcileWithApi();
     renderCartState(cart.getState());
+    startCheckoutHoldTicker();
     updatePendingActions();
     capabilities.refresh().then(() => {
       if (!capabilities.getState().checkoutEnabled) return;
@@ -1239,6 +1295,7 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
   }
 
   function close() {
+    stopCheckoutHoldTicker();
     overlay.close();
   }
 

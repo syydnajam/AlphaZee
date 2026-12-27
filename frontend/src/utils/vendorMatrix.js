@@ -73,3 +73,39 @@ export class VendorCountDrafts {
     draft.message = error.status === 409 ? 'Stock changed elsewhere. Refresh, review the recorded count, then use latest before editing again.' : `Not saved: ${error.message || 'Please retry'}`;
   }
 }
+
+export function applyLiveStockUpdate(items, drafts, evt) {
+  if (!Array.isArray(items) || !evt) return null;
+  const item = items.find(row =>
+    (evt.variant_id != null && row.variant_id === evt.variant_id) ||
+    (evt.supplier_variant_id && row.supplier_variant_id === evt.supplier_variant_id)
+  );
+  if (!item) return null;
+
+  if (evt.physical != null) item.allocated_on_hand = evt.physical;
+  item.order_held_quantity = evt.order_held;
+  item.cart_held_quantity = evt.cart_held;
+  item.held_quantity = evt.held;
+  item.available_quantity = evt.available != null
+    ? evt.available
+    : Math.max(0, (item.allocated_on_hand || 0) - item.held_quantity);
+  if (evt.version != null) item.version = evt.version;
+
+  const draft = drafts?.get?.(item.variant_id);
+  if (draft) {
+    if (draft.dirty) {
+      const physicalChanged = evt.physical != null && evt.physical !== draft.item.allocated_on_hand;
+      if (evt.version != null && evt.version !== draft.baseVersion && physicalChanged) {
+        draft.needsReview = true;
+        draft.status = 'conflict';
+        draft.message = 'Stock changed elsewhere. Review the recorded count, then use latest to discard this edit.';
+      }
+      draft.item = { ...item };
+    } else if (evt.version != null && evt.version !== draft.baseVersion) {
+      drafts.reset(item.variant_id);
+    } else {
+      draft.item = { ...item };
+    }
+  }
+  return item;
+}

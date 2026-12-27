@@ -1,5 +1,13 @@
 import { formatPkr, extractPriceMinor } from './money.js';
-import { fetchProductBySlug, fetchProductById } from './api.js';
+import {
+  fetchProductBySlug,
+  fetchProductById,
+  fetchCartHolds,
+  putCartHold,
+  deleteCartHold,
+  extendCartHolds,
+  ApiError,
+} from './api.js';
 import { variantImage } from './productMedia.js';
 
 const STORAGE_KEY = 'alphazee_cart_v2';
@@ -47,6 +55,10 @@ function validateCartItem(raw) {
   const imageUrl = typeof raw.image_url === 'string' ? raw.image_url : (typeof raw.image === 'string' ? raw.image : '');
   const isAvailable = raw.is_available === false ? false : (raw.availability === 'unverified' ? false : true);
   const availability = raw.availability || (isAvailable ? 'available' : 'unavailable');
+  const holdExpiresAt = typeof raw.hold_expires_at === 'string' && raw.hold_expires_at.trim()
+    ? raw.hold_expires_at.trim()
+    : null;
+  const holdExpired = Boolean(raw.hold_expired);
 
   return {
     variant_id: variantId,
@@ -61,6 +73,8 @@ function validateCartItem(raw) {
     quantity,
     is_available: isAvailable,
     availability,
+    hold_expires_at: holdExpiresAt,
+    hold_expired: holdExpired,
   };
 }
 
@@ -70,7 +84,10 @@ class CartStore {
     this.memoryFallback = [];
     this.items = this.load();
     this.listeners = new Set();
+    this.holdErrorListeners = new Set();
+    this.holdError = null;
     this.isReconciling = false;
+    this._holdSyncGen = new Map();
   }
 
   /**
@@ -167,7 +184,96 @@ class CartStore {
       hasUnavailable,
       hasUnverified,
       isReconciling: Boolean(this.isReconciling),
+      holdError: this.holdError,
     };
+  }
+
+  onHoldError(listener) {
+    this.holdErrorListeners.add(listener);
+    return () => this.holdErrorListeners.delete(listener);
+  }
+
+  clearHoldError() {
+    if (this.holdError) {
+      this.holdError = null;
+      this.notify();
+    }
+  }
+
+  _notifyHoldError(payload) {
+    this.holdErrorListeners.forEach((fn) => {
+      try { fn(payload); } catch {}
+    });
+  }
+
+  _extractHoldExpiry(res, variantId) {
+    if (!res || typeof res !== 'object') return null;
+    if (typeof res.expires_at === 'string') return res.expires_at;
+    if (res.hold && typeof res.hold.expires_at === 'string') return res.hold.expires_at;
+    if (Array.isArray(res.holds)) {
+      const match = res.holds.find(h => String(h.variant_id) === String(variantId));
+      if (match && typeof match.expires_at === 'string') return match.expires_at;
+    }
+    return null;
+  }
+
+  _friendlyHoldConflictMessage(err) {
+    const raw = String(err?.message || '').trim();
+    if (!raw || /this record changed or already exists/i.test(raw)) {
+      return 'Sorry, the last piece was just reserved by another shopper.';
+    }
+    return raw;
+  }
+
+  async _syncPutHold(variantId, targetQty, prevItemSnapshot) {
+    const key = String(variantId);
+    const gen = (this._holdSyncGen.get(key) || 0) + 1;
+    this._holdSyncGen.set(key, gen);
+    await Promise.resolve();
+    if (this._holdSyncGen.get(key) !== gen) return;
+
+    try {
+      const res = await putCartHold(variantId, targetQty);
+      if (this._holdSyncGen.get(key) !== gen) return;
+      const item = this.items.find(i => String(i.variant_id) === key);
+      if (item) {
+        const expiresAt = this._extractHoldExpiry(res, variantId);
+        if (expiresAt) {
+          item.hold_expires_at = expiresAt;
+        }
+        item.hold_expired = false;
+        this.holdError = null;
+        this.save();
+      }
+    } catch (err) {
+      if (this._holdSyncGen.get(key) !== gen) return;
+      if (err instanceof ApiError && (err.status === 409 || err.status === 400 || err.status === 422)) {
+        const idx = this.items.findIndex(i => String(i.variant_id) === key);
+        if (prevItemSnapshot) {
+          if (idx > -1) this.items[idx] = prevItemSnapshot;
+          else this.items.push(prevItemSnapshot);
+        } else if (idx > -1) {
+          this.items.splice(idx, 1);
+        }
+        const message = err.status === 409
+          ? this._friendlyHoldConflictMessage(err)
+          : (err.message || 'Unable to reserve that quantity.');
+        this.holdError = message;
+        this.save();
+        this._notifyHoldError({ variantId, message, status: err.status });
+      }
+    }
+  }
+
+  async _syncDeleteHold(variantId) {
+    const key = String(variantId);
+    const gen = (this._holdSyncGen.get(key) || 0) + 1;
+    this._holdSyncGen.set(key, gen);
+    try {
+      await deleteCartHold(variantId);
+    } catch {
+      // Non-fatal: server hold will expire naturally if offline
+    }
   }
 
   /**
@@ -195,17 +301,25 @@ class CartStore {
     const existingIndex = this.items.findIndex(
       (item) => String(item.variant_id) === String(valid.variant_id)
     );
+    const prevSnapshot = existingIndex > -1 ? { ...this.items[existingIndex] } : null;
+    this.holdError = null;
 
+    let targetQty = valid.quantity;
     if (existingIndex > -1) {
-      const newQty = Math.min(this.items[existingIndex].quantity + valid.quantity, MAX_QUANTITY_PER_ITEM);
-      this.items[existingIndex].quantity = newQty;
-      // Update price/availability if newer data provided
-      this.items[existingIndex] = { ...valid, quantity: newQty };
+      targetQty = Math.min(this.items[existingIndex].quantity + valid.quantity, MAX_QUANTITY_PER_ITEM);
+      // Update price/availability if newer data provided, preserving existing hold expiry until synced
+      this.items[existingIndex] = {
+        ...valid,
+        hold_expires_at: this.items[existingIndex].hold_expires_at || valid.hold_expires_at || null,
+        hold_expired: false,
+        quantity: targetQty,
+      };
     } else {
       this.items.push(valid);
     }
 
     this.save();
+    this._syncPutHold(valid.variant_id, targetQty, prevSnapshot);
     return true;
   }
 
@@ -219,21 +333,92 @@ class CartStore {
     );
 
     if (itemIndex > -1) {
+      const prevSnapshot = { ...this.items[itemIndex] };
+      this.holdError = null;
       const updated = this.items[itemIndex].quantity + delta;
       if (updated <= 0) {
         this.items.splice(itemIndex, 1);
+        this.save();
+        this._syncDeleteHold(variantId);
       } else {
-        this.items[itemIndex].quantity = Math.min(updated, MAX_QUANTITY_PER_ITEM);
+        const clamped = Math.min(updated, MAX_QUANTITY_PER_ITEM);
+        this.items[itemIndex].quantity = clamped;
+        this.save();
+        this._syncPutHold(prevSnapshot.variant_id, clamped, prevSnapshot);
       }
-      this.save();
     }
   }
 
   removeItem(variantId) {
+    const hadItem = this.items.some((item) => String(item.variant_id) === String(variantId));
     this.items = this.items.filter(
       (item) => String(item.variant_id) !== String(variantId)
     );
+    this.holdError = null;
     this.save();
+    if (hadItem) {
+      this._syncDeleteHold(variantId);
+    }
+  }
+
+  async rereserveItem(variantId) {
+    const item = this.items.find((i) => String(i.variant_id) === String(variantId));
+    if (!item) return { ok: false, message: 'Item not found in cart.' };
+    this.holdError = null;
+    try {
+      const res = await putCartHold(item.variant_id, item.quantity);
+      const expiresAt = this._extractHoldExpiry(res, item.variant_id);
+      if (expiresAt) item.hold_expires_at = expiresAt;
+      item.hold_expired = false;
+      item.is_available = true;
+      item.availability = 'available';
+      this.save();
+      return { ok: true, expires_at: item.hold_expires_at };
+    } catch (err) {
+      const message = err instanceof ApiError && err.status === 409
+        ? this._friendlyHoldConflictMessage(err)
+        : (err?.message || 'Unable to re-reserve this item right now.');
+      this.holdError = message;
+      item.hold_expired = true;
+      this.save();
+      return { ok: false, message };
+    }
+  }
+
+  async extendHoldsIfNeeded() {
+    const now = Date.now();
+    const fiveMinMs = 5 * 60 * 1000;
+    const needsExtend = this.items.some((item) => {
+      if (!item.hold_expires_at || item.hold_expired) return false;
+      const ms = Date.parse(item.hold_expires_at) - now;
+      return Number.isFinite(ms) && ms > 0 && ms < fiveMinMs;
+    });
+    if (!needsExtend) return null;
+
+    try {
+      const res = await extendCartHolds();
+      const holdsList = Array.isArray(res?.holds) ? res.holds : (Array.isArray(res) ? res : null);
+      if (holdsList) {
+        const byVariant = new Map(holdsList.map(h => [String(h.variant_id), h]));
+        for (const item of this.items) {
+          const h = byVariant.get(String(item.variant_id));
+          if (h?.expires_at) {
+            item.hold_expires_at = h.expires_at;
+            item.hold_expired = false;
+          }
+        }
+      } else if (typeof res?.expires_at === 'string') {
+        for (const item of this.items) {
+          if (item.hold_expires_at && !item.hold_expired) {
+            item.hold_expires_at = res.expires_at;
+          }
+        }
+      }
+      this.save();
+      return res;
+    } catch {
+      return null;
+    }
   }
 
   clear() {
@@ -336,6 +521,31 @@ class CartStore {
       for (const item of this.items) {
         if (!checked.has(item)) { item.is_available = false; item.availability = 'unverified'; }
       }
+
+      // Sync active cart holds from backend in browser environments
+      if (typeof window !== 'undefined' && /^https?:/i.test(window.location?.protocol || '')) {
+        try {
+          const holdsRes = await fetchCartHolds();
+          const holdsList = Array.isArray(holdsRes?.holds)
+            ? holdsRes.holds
+            : (Array.isArray(holdsRes) ? holdsRes : null);
+          if (holdsList) {
+            const holdsByVariant = new Map(holdsList.map(h => [String(h.variant_id), h]));
+            for (const item of this.items) {
+              const match = holdsByVariant.get(String(item.variant_id));
+              if (match && typeof match.expires_at === 'string') {
+                item.hold_expires_at = match.expires_at;
+                item.hold_expired = Date.parse(match.expires_at) <= Date.now();
+              } else if (item.hold_expires_at) {
+                item.hold_expired = true;
+              }
+            }
+          }
+        } catch {
+          // Non-fatal if holds endpoint is unavailable or mocked out
+        }
+      }
+
       this.save();
     } finally {
       this.isReconciling = false;

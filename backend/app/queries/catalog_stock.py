@@ -1,16 +1,41 @@
 """Public eligibility exposes no supplier information; owner holds are explicit."""
+from datetime import datetime, timezone
+
 from sqlalchemy import func, select
 from app.models.catalog import AvailabilityStatus, Variant
-from app.models.inventory import InventoryBalance, StockReservation, SupplierVariant
+from app.models.inventory import CartHold, InventoryBalance, StockReservation, SupplierVariant
 from app.models.orders import Order, OrderLine
 from app.models.suppliers import Supplier
 from app.queries.stock_rules import holding_predicate
 from app.services.stock_safety import shortage_predicate, has_open_shortage
 
 
-def public_availability(db, variants):
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def compute_stock_status(available: int, cart_held: int, *, eligible: bool) -> tuple[str, int | None, bool]:
+    """Compute public-safe stock_status, low_stock_count (<=5 only), and cart_held_any."""
+    if not eligible:
+        return "out_of_stock", None, False
+    cart_held_any = cart_held > 0
+    if available >= 6:
+        return "in_stock", None, cart_held_any
+    if 2 <= available <= 5:
+        return "low_stock", available, cart_held_any
+    if available == 1:
+        return "last_piece", 1, cart_held_any
+    if cart_held > 0:
+        return "held_in_carts", None, True
+    return "out_of_stock", None, False
+
+
+def public_variant_stock_details(db, variants) -> dict[int, dict]:
+    """Return public-safe availability and stock status details per variant_id."""
     ids = [v.id for v in variants]
-    if not ids: return {}
+    if not ids:
+        return {}
+    now = _utcnow()
     active_sv_ids = select(SupplierVariant.id).where(
         SupplierVariant.variant_id.in_(ids),
         SupplierVariant.active.is_(True),
@@ -27,17 +52,80 @@ def public_availability(db, variants):
         .group_by(StockReservation.supplier_variant_id)
         .subquery()
     )
-    eligible = set(db.scalars(select(SupplierVariant.variant_id)
+    cart_held = (
+        select(
+            CartHold.supplier_variant_id.label('sv_id'),
+            func.sum(CartHold.quantity).label('quantity'),
+        )
+        .where(
+            CartHold.supplier_variant_id.in_(active_sv_ids),
+            CartHold.expires_at > now,
+        )
+        .group_by(CartHold.supplier_variant_id)
+        .subquery()
+    )
+    rows = db.execute(
+        select(
+            SupplierVariant.variant_id,
+            InventoryBalance.on_hand,
+            func.coalesce(held.c.quantity, 0).label('order_held'),
+            func.coalesce(cart_held.c.quantity, 0).label('cart_held'),
+        )
         .join(Supplier, Supplier.id == SupplierVariant.supplier_id)
         .join(InventoryBalance, InventoryBalance.supplier_variant_id == SupplierVariant.id)
-        .outerjoin(held, held.c.sv_id == SupplierVariant.id).where(
-            SupplierVariant.variant_id.in_(ids), SupplierVariant.active.is_(True), Supplier.status == 'active',
-            SupplierVariant.supplier_cost_minor.is_not(None), SupplierVariant.supplier_cost_minor >= 0,
+        .outerjoin(held, held.c.sv_id == SupplierVariant.id)
+        .outerjoin(cart_held, cart_held.c.sv_id == SupplierVariant.id)
+        .where(
+            SupplierVariant.variant_id.in_(ids),
+            SupplierVariant.active.is_(True),
+            Supplier.status == 'active',
+            SupplierVariant.supplier_cost_minor.is_not(None),
+            SupplierVariant.supplier_cost_minor >= 0,
             ~shortage_predicate(SupplierVariant.id),
             InventoryBalance.ownership_review_required.is_(False),
-            InventoryBalance.on_hand > func.coalesce(held.c.quantity, 0))))
-    return {v.id: ('available' if v.is_active and v.price_minor is not None and v.id in eligible else 'unavailable')
-            if v.availability == AvailabilityStatus.AVAILABLE else v.availability.value for v in variants}
+        )
+    ).all()
+    by_variant: dict[int, tuple[int, int, int]] = {
+        vid: (int(on_hand or 0), int(oh or 0), int(ch or 0))
+        for vid, on_hand, oh, ch in rows
+    }
+    details: dict[int, dict] = {}
+    for v in variants:
+        if v.availability != AvailabilityStatus.AVAILABLE:
+            details[v.id] = {
+                'availability': v.availability.value,
+                'stock_status': 'out_of_stock',
+                'low_stock_count': None,
+                'cart_held_any': False,
+            }
+            continue
+        is_sellable_meta = bool(v.is_active and v.price_minor is not None)
+        stock_row = by_variant.get(v.id)
+        if not is_sellable_meta or stock_row is None:
+            details[v.id] = {
+                'availability': 'unavailable',
+                'stock_status': 'out_of_stock',
+                'low_stock_count': None,
+                'cart_held_any': False,
+            }
+            continue
+        on_hand, oh, ch = stock_row
+        avail_qty = max(0, on_hand - oh - ch)
+        stock_status, low_stock_count, cart_held_any = compute_stock_status(
+            avail_qty, ch, eligible=True
+        )
+        details[v.id] = {
+            'availability': 'available' if avail_qty > 0 else 'unavailable',
+            'stock_status': stock_status,
+            'low_stock_count': low_stock_count,
+            'cart_held_any': cart_held_any,
+        }
+    return details
+
+
+def public_availability(db, variants):
+    details = public_variant_stock_details(db, variants)
+    return {vid: info['availability'] for vid, info in details.items()}
 
 
 def hold_details(db, supplier_variant_id, page=1, page_size=20):

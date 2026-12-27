@@ -20,7 +20,8 @@ import {
 } from '../utils/api.js';
 
 import { sanitizeMediaUrl } from '../utils/dom.js';
-import { VendorCountDrafts, parseVendorCount, MAX_VENDOR_COUNT } from '../utils/vendorMatrix.js';
+import { VendorCountDrafts, parseVendorCount, MAX_VENDOR_COUNT, applyLiveStockUpdate } from '../utils/vendorMatrix.js';
+import { openStockStream } from '../utils/stockStream.js';
 import { createVendorStockMatrix } from './VendorStockMatrix.js';
 import { normalizeVendorSubdomainPath, vendorStorefrontUrl } from '../utils/vendorRouting.js';
 import { getStorefrontTheme, toggleStorefrontTheme, subscribeStorefrontTheme } from '../utils/theme.js';
@@ -63,6 +64,7 @@ export function initVendorPortal() {
   let destroyed = false;
   let refreshing = false;
   let batchGeneration = 0;
+  let stockStream = null;
   const drafts = new VendorCountDrafts();
   const previousOverflow = document.body.style.overflow;
 
@@ -97,6 +99,7 @@ export function initVendorPortal() {
   document.addEventListener('keydown', modalKeys);
 
   const unsubscribeSession = onVendorSessionExpired(() => {
+    stockStream?.close(); stockStream = null;
     session = null;
     batchGeneration++;
     saving = false;
@@ -124,6 +127,7 @@ export function initVendorPortal() {
         render();
         return;
       }
+      ensureStockStream();
       await loadStock();
     } catch {
       session = null;
@@ -498,6 +502,8 @@ export function initVendorPortal() {
   function renderStatsBar() {
     const totalOnHand = stockItems.reduce((acc, i) => acc + (i.allocated_on_hand || 0), 0);
     const totalHeld = stockItems.reduce((acc, i) => acc + (i.held_quantity || 0), 0);
+    const totalCartHeld = stockItems.reduce((acc, i) => acc + (i.cart_held_quantity ?? i.cart_held ?? 0), 0);
+    const totalOrderHeld = stockItems.reduce((acc, i) => acc + (i.order_held_quantity ?? i.order_held ?? Math.max(0, (i.held_quantity || 0) - (i.cart_held_quantity ?? i.cart_held ?? 0))), 0);
     const totalAvail = stockItems.reduce((acc, i) => acc + (i.available_quantity || 0), 0);
 
     const bar = document.createElement('section');
@@ -509,15 +515,16 @@ export function initVendorPortal() {
       </div>
       <div class="vp-stat-card">
         <div class="vp-stat-label">Your stock · this page</div>
-        <div class="vp-stat-val vp-stat-highlight">${totalOnHand}</div>
+        <div class="vp-stat-val vp-stat-highlight" id="vp-stat-on-hand">${totalOnHand}</div>
       </div>
       <div class="vp-stat-card">
         <div class="vp-stat-label">Customer holds · this page</div>
-        <div class="vp-stat-val vp-stat-warn">${totalHeld}</div>
+        <div class="vp-stat-val vp-stat-warn" id="vp-stat-held">${totalHeld}</div>
+        <div class="vp-stat-sub" id="vp-stat-held-sub">${totalOrderHeld} orders · ${totalCartHeld} in carts</div>
       </div>
       <div class="vp-stat-card">
         <div class="vp-stat-label">Available online · this page</div>
-        <div class="vp-stat-val vp-stat-success">${totalAvail}</div>
+        <div class="vp-stat-val vp-stat-success" id="vp-stat-avail">${totalAvail}</div>
       </div>
     `;
     return bar;
@@ -1015,6 +1022,56 @@ export function initVendorPortal() {
   const unsubscribeTheme = subscribeStorefrontTheme(() => {
     if (!destroyed && !activeModal) render();
   });
+  function ensureStockStream() {
+    if (stockStream || destroyed || !session || session.onboarding_status === 'pending_profile') return;
+    stockStream = openStockStream('/api/v1/vendor/stock-stream', evt => {
+      if (destroyed || !session || session.onboarding_status === 'pending_profile') return;
+      const updated = applyLiveStockUpdate(stockItems, drafts, evt);
+      if (!updated) return;
+
+      const onHandEl = root.querySelector('#vp-stat-on-hand');
+      const heldEl = root.querySelector('#vp-stat-held');
+      const heldSubEl = root.querySelector('#vp-stat-held-sub');
+      const availEl = root.querySelector('#vp-stat-avail');
+      if (onHandEl) onHandEl.textContent = String(stockItems.reduce((a, i) => a + (i.allocated_on_hand || 0), 0));
+      if (heldEl) heldEl.textContent = String(stockItems.reduce((a, i) => a + (i.held_quantity || 0), 0));
+      if (heldSubEl) {
+        const ch = stockItems.reduce((a, i) => a + (i.cart_held_quantity ?? i.cart_held ?? 0), 0);
+        const oh = stockItems.reduce((a, i) => a + (i.order_held_quantity ?? i.order_held ?? Math.max(0, (i.held_quantity || 0) - (i.cart_held_quantity ?? i.cart_held ?? 0))), 0);
+        heldSubEl.textContent = `${oh} orders · ${ch} in carts`;
+      }
+      if (availEl) availEl.textContent = String(stockItems.reduce((a, i) => a + (i.available_quantity || 0), 0));
+
+      const row = root.querySelector(`#vp-card-${updated.variant_id}`);
+      if (row) {
+        const draft = drafts.get(updated.variant_id);
+        const input = row.querySelector('.vp-matrix-stock-input');
+        if (input && !draft?.dirty && document.activeElement !== input) {
+          input.value = String(updated.allocated_on_hand);
+        }
+        const recEl = row.querySelector('.vp-recorded-count');
+        if (recEl) recEl.textContent = `Recorded: ${updated.allocated_on_hand}`;
+        const rowHeld = row.querySelector('.vp-held-total');
+        if (rowHeld) rowHeld.textContent = String(updated.held_quantity);
+        const rowBreak = row.querySelector('.vp-held-breakdown');
+        if (rowBreak) {
+          const c = updated.cart_held_quantity ?? 0;
+          const o = updated.order_held_quantity ?? 0;
+          rowBreak.title = `${o} in orders · ${c} in customer carts`;
+          rowBreak.innerHTML = `<span class="vp-order-held-tag">${o} order${o === 1 ? '' : 's'}</span> ${
+            c > 0
+              ? `<span class="vp-cart-held-pill is-live" title="Temporarily in customer carts">${c} in cart${c === 1 ? '' : 's'}</span>`
+              : `<span class="vp-cart-held-pill is-zero">0 in carts</span>`
+          }`;
+        }
+        const rowAvail = row.querySelector('.vp-available-val');
+        if (rowAvail) rowAvail.textContent = String(updated.available_quantity);
+        row.classList?.add('vp-live-pulse');
+        setTimeout(() => row.classList?.remove('vp-live-pulse'), 1200);
+      }
+    });
+  }
+
   checkAuthAndLoad();
   const refreshVisible = () => { if (session && !saving && !isLoading && !refreshing && !activeModal && document.visibilityState !== 'hidden') loadStock({ quiet: true }); };
   const storageRefresh = event => { if (event.key === 'alphazee_catalog_changed') refreshVisible(); };
@@ -1023,5 +1080,5 @@ export function initVendorPortal() {
   window.addEventListener('pageshow', refreshVisible);
   window.addEventListener('storage', storageRefresh);
   document.addEventListener('visibilitychange', refreshVisible);
-  return { destroy() { destroyed = true; batchGeneration++; stockRequest++; drafts.clear(); stockItems = []; session = null; window.clearInterval(poll); clearTimeout(debounceTimer); unsubscribeSession(); unsubscribeTheme(); document.removeEventListener('keydown', modalKeys); window.removeEventListener('focus', refreshVisible); window.removeEventListener('pageshow', refreshVisible); window.removeEventListener('storage', storageRefresh); document.removeEventListener('visibilitychange', refreshVisible); document.body.style.overflow = previousOverflow; root.textContent = ''; } };
+  return { destroy() { destroyed = true; batchGeneration++; stockRequest++; stockStream?.close(); stockStream = null; drafts.clear(); stockItems = []; session = null; window.clearInterval(poll); clearTimeout(debounceTimer); unsubscribeSession(); unsubscribeTheme(); document.removeEventListener('keydown', modalKeys); window.removeEventListener('focus', refreshVisible); window.removeEventListener('pageshow', refreshVisible); window.removeEventListener('storage', storageRefresh); document.removeEventListener('visibilitychange', refreshVisible); document.body.style.overflow = previousOverflow; root.textContent = ''; } };
 }

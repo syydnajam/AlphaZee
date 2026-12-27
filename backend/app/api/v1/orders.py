@@ -28,6 +28,7 @@ from app.database import get_db
 from app.dependencies.checkout import require_checkout_enabled
 from app.dependencies.auth import require_trusted_origin
 from app.dependencies.customer_auth import CustomerPrincipal, optional_customer_session
+from app.services.cart_holds import get_cart_session_hash
 from app.services.checkout_attempts import (
     CheckoutAttemptClosed, checkout_session_hash, lock_checkout_attempt, mint_checkout_session,
     record_checkout_abandonment, require_checkout_session,
@@ -79,15 +80,18 @@ class CheckoutQuoteRequest(BaseModel):
 
 
 @router.post('/quote', dependencies=[Depends(require_checkout_enabled), Depends(require_trusted_origin)])
-def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db)):
+def checkout_quote(payload: CheckoutQuoteRequest, request: Request, db: Session = Depends(get_db)):
+    from datetime import datetime, timezone
+    from sqlalchemy import func
     from app.models.catalog import AvailabilityStatus, Collection, Product
-    from app.models.inventory import SupplierVariant
+    from app.models.inventory import CartHold, SupplierVariant
     from app.queries.reservations import get_inventory_metrics_bulk
     from app.services.shipping import quote_shipping
     from app.services.promotions import validate_coupon
     quantities = {}
     for item in payload.items:
         quantities[item.variant_id] = quantities.get(item.variant_id, 0) + item.quantity
+    cart_sess_hash = get_cart_session_hash(request)
     subtotal = 0
     try:
         variants_by_id = {
@@ -106,6 +110,24 @@ def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db))
             )
         }
         metrics_by_sv = get_inventory_metrics_bulk(db, list(sv_by_variant.values()))
+        own_cart_holds: dict[uuid.UUID, int] = {}
+        if cart_sess_hash and sv_by_variant:
+            now = datetime.now(timezone.utc)
+            own_cart_holds = {
+                sv_id: int(qty or 0)
+                for sv_id, qty in db.execute(
+                    select(
+                        CartHold.supplier_variant_id,
+                        func.coalesce(func.sum(CartHold.quantity), 0),
+                    )
+                    .where(
+                        CartHold.session_hash == cart_sess_hash,
+                        CartHold.supplier_variant_id.in_([sv.id for sv in sv_by_variant.values()]),
+                        CartHold.expires_at > now,
+                    )
+                    .group_by(CartHold.supplier_variant_id)
+                ).all()
+            }
         for variant_id, quantity in quantities.items():
             variant = variants_by_id.get(variant_id)
             if not variant or not variant.is_active or variant.price_minor is None:
@@ -122,7 +144,8 @@ def checkout_quote(payload: CheckoutQuoteRequest, db: Session = Depends(get_db))
                 raise ValueError('This product is no longer available for new orders.')
             sv = sv_by_variant.get(variant_id)
             metric = metrics_by_sv.get(sv.id) if sv else None
-            if sv is None or sv.supplier.status != 'active' or sv.supplier_cost_minor is None or metric is None or metric.available < quantity:
+            available_for_buyer = (metric.available + own_cart_holds.get(sv.id, 0)) if (sv and metric) else 0
+            if sv is None or sv.supplier.status != 'active' or sv.supplier_cost_minor is None or metric is None or available_for_buyer < quantity:
                 raise ValueError('An item in your cart does not have enough stock available. Refresh your cart.')
             subtotal += variant.price_minor * quantity
         fee, rule = quote_shipping(db, subtotal, payload.shipping_city.strip(), payload.shipping_province.strip())
@@ -269,6 +292,7 @@ def _order_to_response(order: Order, *, newly_created: bool = False, include_lin
 )
 def create_customer_order(
     payload: OrderCreateRequest,
+    request: Request,
     response: Response,
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=16, max_length=64,
                                   pattern=r'^[A-Za-z0-9_-]+$'),
@@ -300,6 +324,7 @@ def create_customer_order(
         checkout_session_hash=checkout_session_hash(checkout_token),
         account_password=payload.account_password,
         authenticated_customer_id=customer_principal.customer.id if customer_principal is not None else None,
+        cart_session_hash=get_cart_session_hash(request),
         items=[
             OrderItemDTO(variant_id=item.variant_id, quantity=item.quantity)
             for item in payload.items
@@ -311,6 +336,9 @@ def create_customer_order(
         created = bool(getattr(order, "_newly_placed", False))
         access_code, session_token = issue_checkout_access(db, order, checkout_token)
         db.commit()
+        if created:
+            from app.services.stock_events import publish_stock_update
+            publish_stock_update([item.variant_id for item in payload.items], db)
         order = db.scalar(
             select(Order)
             .where(Order.id == order.id)

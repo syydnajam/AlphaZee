@@ -1,5 +1,6 @@
 import { escapeHtml, sanitizeMediaUrl } from '../../utils/dom.js';
 import { formatPkr, parseCatalogPkr } from '../../utils/money.js';
+import { openStockStream } from '../../utils/stockStream.js';
 import { fmtDateTimeText, fmtPhoneText, fmtLabelText, fmtCount } from '../../utils/adminFormat.js';
 import { adminPath, storefrontHomeUrl } from '../../utils/adminRouting.js';
 import {
@@ -343,21 +344,25 @@ export function mountInventoryDetailPage(
       ? formatPkr(d.stock_value_cost_minor)
       : '—';
 
+    const cartHeld = d.cart_held_quantity ?? d.cart_held ?? 0;
+    const orderHeld = d.order_held_quantity ?? d.order_held ?? Math.max(0, (d.held_reservations || 0) - cartHeld);
+    const heldSub = `${orderHeld} in orders · ${cartHeld} in carts (temp)`;
+
     const kpiHtml = azKpiStrip([
       {
         label: 'Physical On Hand',
-        valueHtml: fmtCount(d.physical_on_hand),
+        valueHtml: `<span id="invd-kpi-physical">${fmtCount(d.physical_on_hand)}</span>`,
         sub: `${d.last_counted_at ? `Counted ${fmtDateTimeText(d.last_counted_at)}` : 'Never manually counted'} · v${d.version}`,
       },
       {
-        label: 'Held in Orders',
-        valueHtml: fmtCount(d.held_reservations),
+        label: 'Held Stock',
+        valueHtml: `<span id="invd-kpi-held">${fmtCount(d.held_reservations)}</span>`,
         tone: d.held_reservations > 0 ? 'warn' : undefined,
-        sub: `${d.active_holds.length} active ${d.active_holds.length === 1 ? 'reservation' : 'reservations'}`,
+        sub: heldSub,
       },
       {
         label: 'Available to Sell',
-        valueHtml: fmtCount(d.available_to_sell),
+        valueHtml: `<span id="invd-kpi-available">${fmtCount(d.available_to_sell)}</span>`,
         tone: stockTone(d.available_to_sell),
         sub: d.open_shortages.length
           ? 'Blocked by open shortage'
@@ -844,12 +849,40 @@ export function mountInventoryDetailPage(
     });
   }
 
+  const stockStream = openStockStream('/api/v1/admin/stock-stream', evt => {
+    if (!current() || !data) return;
+    const matches = (evt.supplier_variant_id && evt.supplier_variant_id === data.supplier_variant_id) ||
+      (evt.variant_id != null && evt.variant_id === data.variant_id);
+    if (!matches) return;
+    if (evt.physical != null) data.physical_on_hand = evt.physical;
+    data.order_held_quantity = evt.order_held;
+    data.cart_held_quantity = evt.cart_held;
+    data.held_reservations = evt.held;
+    data.available_to_sell = evt.available != null
+      ? evt.available
+      : Math.max(0, (data.physical_on_hand || 0) - data.held_reservations);
+    if (evt.version != null) data.version = evt.version;
+
+    // Patch KPIs in-place without clobbering active inputs or scroll position
+    const physEl = container.querySelector('#invd-kpi-physical');
+    const heldEl = container.querySelector('#invd-kpi-held');
+    const availEl = container.querySelector('#invd-kpi-available');
+    if (physEl) physEl.innerHTML = fmtCount(data.physical_on_hand);
+    if (heldEl) heldEl.innerHTML = fmtCount(data.held_reservations);
+    if (availEl) availEl.innerHTML = fmtCount(data.available_to_sell);
+    const kpiSubs = container.querySelectorAll('.az-kpi-sub');
+    if (kpiSubs[1]) {
+      kpiSubs[1].textContent = `${data.order_held_quantity ?? 0} in orders · ${data.cart_held_quantity ?? 0} in carts (temp)`;
+    }
+  });
+
   const ready = load();
 
   return {
     ready,
     destroy() {
       alive = false;
+      stockStream.close();
     },
   };
 }

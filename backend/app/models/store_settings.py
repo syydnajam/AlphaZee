@@ -23,6 +23,10 @@ class StoreSettings(Base):
         CheckConstraint('karachi_shipping_fee_minor >= 0', name='ck_store_settings_karachi_shipping_non_neg'),
         CheckConstraint('low_stock_threshold >= 0', name='ck_store_settings_low_stock_pos'),
         CheckConstraint('stock_staleness_threshold_days >= 1', name='ck_store_settings_staleness_pos'),
+        CheckConstraint(
+            'cart_hold_ttl_minutes >= 5 AND cart_hold_ttl_minutes <= 30',
+            name='ck_store_settings_cart_hold_ttl_range',
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -195,6 +199,7 @@ class StoreSettings(Base):
     free_shipping_threshold_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)  # e.g. PKR 5,000 = 500000
     low_stock_threshold: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     stock_staleness_threshold_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
+    cart_hold_ttl_minutes: Mapped[int] = mapped_column(Integer, default=15, server_default='15', nullable=False)
 
     # Versioning & Audit
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)

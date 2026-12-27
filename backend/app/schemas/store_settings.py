@@ -51,6 +51,7 @@ class PublicStoreSettingsResponse(BaseModel):
     standard_shipping_fee_minor: int
     shipping_rules_configured: bool
     free_shipping_threshold_minor: int | None
+    cart_hold_ttl_minutes: int = 15
 
 
 class AdminStoreSettingsResponse(BaseModel):
@@ -105,8 +106,10 @@ class AdminStoreSettingsResponse(BaseModel):
     standard_shipping_fee_minor: int
     shipping_rules_configured: bool
     free_shipping_threshold_minor: int | None
+    cart_hold_ttl_minutes: int = 15
     low_stock_threshold: int
     stock_staleness_threshold_days: int
+    cart_hold_ttl_minutes: int = 15
     version: int
     updated_at: datetime
     updated_by_user_id: uuid.UUID | None
@@ -167,6 +170,7 @@ class UpdateStoreSettingsRequest(BaseModel):
     free_shipping_threshold_minor: int | None = Field(default=None, ge=0)
     low_stock_threshold: int | None = Field(default=None, ge=0)
     stock_staleness_threshold_days: int | None = Field(default=None, ge=1)
+    cart_hold_ttl_minutes: int | None = Field(default=None, ge=5, le=30)
     change_reason: str | None = Field(default=None, max_length=255)
 
     @field_validator('accent_color')

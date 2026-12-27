@@ -129,6 +129,7 @@ def get_or_create_store_settings(db: Session) -> StoreSettings:
             standard_shipping_fee_minor=30000,
             low_stock_threshold=3,
             stock_staleness_threshold_days=7,
+            cart_hold_ttl_minutes=15,
             faq_items=list(DEFAULT_FAQS),
             reassurance_items=list(DEFAULT_REASSURANCE_ITEMS),
             footer_quote='A considered selection of clothing and accessories. Find your next piece, and make it your own.',
@@ -225,6 +226,7 @@ def get_public_store_settings_with_version(db: Session) -> tuple[PublicStoreSett
         standard_shipping_fee_minor=settings.standard_shipping_fee_minor,
         shipping_rules_configured=settings.shipping_rules_configured,
         free_shipping_threshold_minor=settings.free_shipping_threshold_minor,
+        cart_hold_ttl_minutes=settings.cart_hold_ttl_minutes,
     )
     logo_state = 'ready' if logo_url is not None else None
     stamp = (
@@ -313,6 +315,7 @@ def get_admin_store_settings(db: Session) -> AdminStoreSettingsResponse:
         free_shipping_threshold_minor=settings.free_shipping_threshold_minor,
         low_stock_threshold=settings.low_stock_threshold,
         stock_staleness_threshold_days=settings.stock_staleness_threshold_days,
+        cart_hold_ttl_minutes=settings.cart_hold_ttl_minutes,
         version=settings.version,
         updated_at=settings.updated_at,
         updated_by_user_id=settings.updated_by_user_id,
@@ -383,6 +386,7 @@ def update_store_settings(
             'free_shipping_threshold_minor': settings.free_shipping_threshold_minor,
             'low_stock_threshold': settings.low_stock_threshold,
             'stock_staleness_threshold_days': settings.stock_staleness_threshold_days,
+            'cart_hold_ttl_minutes': settings.cart_hold_ttl_minutes,
             'collections_page_title': settings.collections_page_title,
             'collections_page_subtitle': settings.collections_page_subtitle,
             'products_page_title': settings.products_page_title,

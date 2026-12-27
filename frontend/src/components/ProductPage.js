@@ -1,5 +1,6 @@
-import { fetchProductBySlug, fetchProducts } from '../utils/api.js';
+import { fetchProductBySlug, fetchProducts, subscribeStockStream } from '../utils/api.js';
 import { cart } from '../utils/cart.js';
+import { formatVariantStockStatus, formatAggregateStockStatus } from '../utils/stockStatus.js';
 import { capabilities } from '../utils/capabilities.js';
 import { extractPriceMinor, formatDisplayPrice } from '../utils/money.js';
 import { escapeHtml, sanitizeMediaUrl } from '../utils/dom.js';
@@ -41,6 +42,8 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
   let openAccordions = new Set(['description']);
 
   let unsubscribeCaps = null;
+  let unsubscribeStockStream = null;
+  let unsubscribeHoldError = null;
 
   function ensureCapsSubscribed() {
     if (unsubscribeCaps) return;
@@ -50,6 +53,31 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
     });
   }
   ensureCapsSubscribed();
+
+  function ensureHoldErrorSubscribed() {
+    if (unsubscribeHoldError) return;
+    unsubscribeHoldError = cart.onHoldError(({ variantId, message }) => {
+      if (!currentProduct?.variants?.some(v => String(v.id) === String(variantId))) return;
+      const errEl = container.querySelector('#pdp-hold-error');
+      if (errEl) {
+        errEl.textContent = message;
+        errEl.hidden = false;
+        errEl.style.display = 'block';
+      }
+      // Refresh product availability from backend after 409 conflict
+      if (currentProduct?.slug) {
+        fetchProductBySlug(currentProduct.slug)
+          .then((fresh) => {
+            if (fresh && currentProduct && fresh.id === currentProduct.id) {
+              currentProduct = fresh;
+              patchLiveStockUI();
+            }
+          })
+          .catch(() => {});
+      }
+    });
+  }
+  ensureHoldErrorSubscribed();
 
   function updateLogisticsBlocks() {
     if (!currentProduct) return;
@@ -173,7 +201,10 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       ? extractPriceMinor(activeVariant.price_minor ?? activeVariant.price)
       : needsSize && candidatePrices.length ? Math.min(...candidatePrices) : null;
     const displayPrice = formatDisplayPrice(priceMinor);
-    const isAvailable = activeVariant ? activeVariant.availability === 'available' : needsSize && availableCandidates.length > 0;
+    const stockInfo = activeVariant
+      ? formatVariantStockStatus(activeVariant)
+      : (needsSize ? formatAggregateStockStatus(candidates) : formatVariantStockStatus(null));
+    const isAvailable = stockInfo.canAdd;
 
     const safeTitle = escapeHtml(product.title);
     const safeCollection = product.collection_name ? escapeHtml(product.collection_name) : null;
@@ -235,8 +266,9 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
 
           <div class="product-price-row">
             <span class="product-page-price price-tabular" id="product-detail-price">${displayPrice}</span>
-            <span class="badge ${isAvailable ? 'badge-stock' : 'badge-out-of-stock'}" id="product-detail-stock">
-              ${isAvailable ? 'In Stock' : 'Currently Unavailable'}
+            <span class="stock-status-pill stock-status-${stockInfo.tone}" id="product-detail-stock" data-stock-status="${stockInfo.status}">
+              <span class="stock-status-dot" aria-hidden="true"></span>
+              <span class="stock-status-text">${escapeHtml(stockInfo.label)}</span>
             </span>
             ${activeVariant?.sku ? `<span class="product-variant-sku" id="product-detail-sku">SKU: ${escapeHtml(activeVariant.sku)}</span>` : ''}
           </div>
@@ -308,9 +340,10 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
               class="btn btn-primary btn-add-to-cart" 
               id="btn-add-to-cart"
               ${!isAvailable || priceMinor === null ? 'disabled' : ''}>
-              ${isAvailable ? 'Add to Shopping Bag' : 'Out of Stock'}
+              ${isAvailable ? 'Add to Shopping Bag' : stockInfo.ctaLabel}
             </button>
           </div>
+          <div id="pdp-hold-error" class="form-error" role="alert" hidden style="margin-top: 8px; font-size: 0.8125rem;"></div>
 
           <!-- Verified Store Logistics Card -->
           <div class="product-logistics-card" id="product-logistics-summary">
@@ -354,7 +387,7 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
           <span class="mobile-bar-price price-tabular">${displayPrice}</span>
         </div>
         <button type="button" class="btn btn-primary mobile-bar-btn" id="btn-mobile-add-to-cart" ${!isAvailable || priceMinor === null ? 'disabled' : ''}>
-          ${isAvailable ? 'Add to Bag' : 'Out of Stock'}
+          ${isAvailable ? 'Add to Bag' : stockInfo.ctaLabel}
         </button>
       </div>
     `;
@@ -505,6 +538,12 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
   function handleAddToCart(event) {
     const product = currentProduct;
     if (!product) return;
+    const holdErrEl = container.querySelector('#pdp-hold-error');
+    if (holdErrEl) {
+      holdErrEl.hidden = true;
+      holdErrEl.style.display = 'none';
+      holdErrEl.textContent = '';
+    }
     const variants = product.variants || [];
     const sizes = variants.some(v => v.size) ? [...new Set(variants.map(v => v.size || '').filter(Boolean))] : [];
 
@@ -670,12 +709,92 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) mobileBar?.classList.remove('is-suppressed');
   });
 
+  function patchLiveStockUI() {
+    if (!currentProduct) return;
+    const variants = currentProduct.variants || [];
+    const sizes = variants.some(v => v.size) ? [...new Set(variants.map(v => v.size || '').filter(Boolean))] : [];
+    const activeVariant = getSelectedVariant();
+    const candidates = variants.filter(v => !selectedColor || v.color === selectedColor);
+    const availableCandidates = candidates.filter(v => v.availability === 'available');
+    const candidatePrices = availableCandidates.map(v => extractPriceMinor(v.price_minor ?? v.price)).filter(p => p !== null);
+    const needsSize = sizes.length > 0 && !selectedSize;
+    const priceMinor = activeVariant
+      ? extractPriceMinor(activeVariant.price_minor ?? activeVariant.price)
+      : needsSize && candidatePrices.length ? Math.min(...candidatePrices) : null;
+
+    const stockInfo = activeVariant
+      ? formatVariantStockStatus(activeVariant)
+      : (needsSize ? formatAggregateStockStatus(candidates) : formatVariantStockStatus(null));
+
+    const badge = container.querySelector('#product-detail-stock');
+    if (badge) {
+      badge.className = `stock-status-pill stock-status-${stockInfo.tone}`;
+      badge.setAttribute('data-stock-status', stockInfo.status);
+      const textEl = badge.querySelector('.stock-status-text');
+      if (textEl) textEl.textContent = stockInfo.label;
+      else badge.textContent = stockInfo.label;
+    }
+
+    const desktopBtn = container.querySelector('#btn-add-to-cart');
+    if (desktopBtn) {
+      desktopBtn.disabled = !stockInfo.canAdd || priceMinor === null;
+      if (!desktopBtn.classList.contains('is-added')) {
+        desktopBtn.textContent = stockInfo.canAdd ? 'Add to Shopping Bag' : stockInfo.ctaLabel;
+      }
+    }
+
+    const mobileBtn = container.querySelector('#btn-mobile-add-to-cart');
+    if (mobileBtn) {
+      mobileBtn.disabled = !stockInfo.canAdd || priceMinor === null;
+      if (!mobileBtn.classList.contains('is-added')) {
+        mobileBtn.textContent = stockInfo.canAdd ? 'Add to Bag' : stockInfo.ctaLabel;
+      }
+    }
+
+    container.querySelectorAll('[data-option-size]').forEach(btn => {
+      const sz = btn.dataset.optionSize;
+      const variantForSize = variants.find(v => v.size === sz && (!selectedColor || v.color === selectedColor));
+      const szAvailable = variantForSize ? variantForSize.availability === 'available' : false;
+      btn.classList.toggle('is-unavailable', !szAvailable);
+    });
+  }
+
+  function handleStockStreamEvent(payload) {
+    if (!currentProduct || !Array.isArray(currentProduct.variants) || !payload) return;
+    const updates = Array.isArray(payload.variants)
+      ? payload.variants
+      : (Array.isArray(payload.updates) ? payload.updates : (payload.variant_id ? [payload] : []));
+    if (updates.length === 0) return;
+
+    let changed = false;
+    for (const upd of updates) {
+      if (!upd || upd.variant_id === undefined) continue;
+      const target = currentProduct.variants.find(v => String(v.id) === String(upd.variant_id));
+      if (!target) continue;
+      if (upd.availability !== undefined) target.availability = upd.availability;
+      if (upd.stock_status !== undefined) target.stock_status = upd.stock_status;
+      else if (upd.stock_tier !== undefined) target.stock_status = upd.stock_tier;
+      if (upd.low_stock_count !== undefined) target.low_stock_count = upd.low_stock_count;
+      if (upd.cart_held_any !== undefined) target.cart_held_any = upd.cart_held_any;
+      changed = true;
+    }
+
+    if (changed) {
+      patchLiveStockUI();
+    }
+  }
+
   async function load(slug, variantIdQuery = null) {
     ensureCapsSubscribed();
+    ensureHoldErrorSubscribed();
     capsState = capabilities.getState();
     const currentGen = ++loadGeneration;
     const isSameProduct = Boolean(currentProduct && currentProduct.slug === slug);
     if (!isSameProduct) {
+      if (unsubscribeStockStream) {
+        unsubscribeStockStream();
+        unsubscribeStockStream = null;
+      }
       isLoading = true;
       errorMessage = null;
       currentProduct = null;
@@ -688,7 +807,16 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       const prod = await fetchProductBySlug(slug);
       if (currentGen !== loadGeneration) return;
       currentProduct = prod;
-      if (prod?.id) trackFunnelEvent('product_view', { productId: prod.id });
+      if (prod?.id) {
+        trackFunnelEvent('product_view', { productId: prod.id });
+        if (unsubscribeStockStream) {
+          unsubscribeStockStream();
+        }
+        unsubscribeStockStream = subscribeStockStream(
+          `/storefront/stock-stream?product_id=${encodeURIComponent(prod.id)}`,
+          handleStockStreamEvent
+        );
+      }
 
       // Select initial variant
       const variants = prod.variants || [];
@@ -760,6 +888,14 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       if (unsubscribeCaps) {
         unsubscribeCaps();
         unsubscribeCaps = null;
+      }
+      if (unsubscribeStockStream) {
+        unsubscribeStockStream();
+        unsubscribeStockStream = null;
+      }
+      if (unsubscribeHoldError) {
+        unsubscribeHoldError();
+        unsubscribeHoldError = null;
       }
       if (addedTimer) {
         clearTimeout(addedTimer);

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.catalog import Product, Variant
 from app.models.media import MediaAsset, ProductMedia
-from app.models.inventory import InventoryBalance, StockEvent, StockReservation, SupplierVariant
+from app.models.inventory import CartHold, InventoryBalance, StockEvent, StockReservation, SupplierVariant
 from app.models.suppliers import Supplier, SupplierMembership, UserAccount
 from app.models.vendor_portal import VendorSession, VendorStockShortage, VendorUser
 from app.queries.inventory import StaleInventoryError, adjust_inventory, get_active_supplier_variant
@@ -296,6 +296,20 @@ def get_vendor_stock_list(
     ).all()
     owned_held_hc_map = {sv_id: int(hc or 0) for sv_id, hc, _ in alloc_rows}
     owned_held_map = {sv_id: int(all_h or 0) for sv_id, _, all_h in alloc_rows}
+    now = _utcnow()
+    cart_held_map = dict(
+        db.execute(
+            select(
+                CartHold.supplier_variant_id,
+                func.coalesce(func.sum(CartHold.quantity), 0),
+            )
+            .where(
+                CartHold.supplier_variant_id.in_(sv_ids),
+                CartHold.expires_at > now,
+            )
+            .group_by(CartHold.supplier_variant_id)
+        ).all()
+    )
 
     shortage_vids = set(
         db.scalars(
@@ -325,11 +339,13 @@ def get_vendor_stock_list(
 
         owned = int(remaining_map.get(sv.id, 0) or 0) + owned_held_hc_map.get(sv.id, 0)
         on_hand = (balance.on_hand if balance else 0) - owned
-        held = int(held_map.get(sv.id, 0) or 0) - owned_held_map.get(sv.id, 0)
+        order_held = int(held_map.get(sv.id, 0) or 0) - owned_held_map.get(sv.id, 0)
+        cart_held = int(cart_held_map.get(sv.id, 0) or 0)
+        held = order_held + cart_held
         available = (
             0
             if var.id in shortage_vids or (balance and balance.ownership_review_required)
-            else max(0, on_hand - held)
+            else max(0, on_hand - order_held - cart_held)
         )
         thumb_asset_id = thumb_map.get(prod.id)
 
@@ -344,6 +360,8 @@ def get_vendor_stock_list(
             "color": var.color,
             "allocated_on_hand": on_hand,
             "held_quantity": held,
+            "order_held_quantity": order_held,
+            "cart_held_quantity": cart_held,
             "available_quantity": available,
             "version": version,
             "last_updated_at": last_updated,

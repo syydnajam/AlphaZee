@@ -6,9 +6,11 @@ import { storeConfig } from '../data/store-config.js';
 import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeLogistics.js';
 import { formatPkr } from '../utils/money.js';
 import { escapeHtml, sanitizeMediaUrl, createSafeImageElement, toVariantUrl } from '../utils/dom.js';
+import { formatHoldCountdown } from '../utils/stockStatus.js';
 
 export function createCartDrawer(onCheckout, onExplore) {
   let cachedSettings = getCachedStoreSettings();
+  let holdTicker = null;
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
   backdrop.id = 'cart-drawer-backdrop';
@@ -96,7 +98,14 @@ export function createCartDrawer(onCheckout, onExplore) {
         close();
         if (onExplore) {
           onExplore();
-        } else {
+        } else if (state.holdError) {
+        alertBox.style.display = 'block';
+        alertBox.textContent = state.holdError;
+        checkoutBtn.disabled = false;
+        checkoutBtn.textContent = 'Proceed to Checkout';
+        checkoutBtn.classList.add('btn-primary');
+        checkoutBtn.classList.remove('btn-secondary');
+      } else {
           document.getElementById('featured')?.scrollIntoView({ behavior: 'smooth' });
         }
       });
@@ -119,6 +128,13 @@ export function createCartDrawer(onCheckout, onExplore) {
         checkoutBtn.textContent = state.hasUnverified ? 'Availability Unverified' : 'Unavailable Items in Cart';
         checkoutBtn.classList.remove('btn-primary');
         checkoutBtn.classList.add('btn-secondary');
+      } else if (state.holdError) {
+        alertBox.style.display = 'block';
+        alertBox.textContent = state.holdError;
+        checkoutBtn.disabled = false;
+        checkoutBtn.textContent = 'Proceed to Checkout';
+        checkoutBtn.classList.add('btn-primary');
+        checkoutBtn.classList.remove('btn-secondary');
       } else {
         alertBox.style.display = 'none';
         checkoutBtn.disabled = false;
@@ -133,12 +149,22 @@ export function createCartDrawer(onCheckout, onExplore) {
         const metaParts = [];
         if (item.size) metaParts.push(`Size: ${escapeHtml(item.size)}`);
         if (item.color) metaParts.push(`Color: ${escapeHtml(item.color)}`);
+        const holdInfo = formatHoldCountdown(item.hold_expires_at, Date.now(), item.hold_expired);
+        const holdHtml = holdInfo.status === 'expired'
+          ? `<div class="hold-timer-expired-row" data-hold-variant="${escapeHtml(String(item.variant_id))}">
+              <span class="hold-timer-pill hold-timer-expired">${escapeHtml(holdInfo.label)}</span>
+              <button type="button" class="btn-rereserve-item" data-variant-id="${escapeHtml(String(item.variant_id))}">Re-reserve</button>
+            </div>`
+          : (holdInfo.status !== 'none'
+            ? `<span class="hold-timer-pill hold-timer-${holdInfo.status} price-tabular" data-hold-variant="${escapeHtml(String(item.variant_id))}">${escapeHtml(holdInfo.label)}</span>`
+            : '');
 
         return `
           <div class="cart-item" data-variant-id="${escapeHtml(String(item.variant_id))}">
             <div class="cart-item-info">
               <div class="cart-item-title">${safeTitle}</div>
               <div class="cart-item-meta">${metaParts.join(' • ')}</div>
+              ${holdHtml}
               ${!item.is_available ? `
                 <span class="badge ${item.availability === 'unverified' ? 'badge-neutral' : 'badge-out-of-stock'}" style="margin: 4px 0; align-self: flex-start; font-size: 0.7rem;">
                   ${item.availability === 'unverified' ? 'Availability Unverified (Offline)' : 'Currently Unavailable'}
@@ -179,6 +205,14 @@ export function createCartDrawer(onCheckout, onExplore) {
         el.querySelector('.btn-qty-dec').addEventListener('click', () => cart.updateQuantity(variantId, -1));
         el.querySelector('.btn-qty-inc').addEventListener('click', () => cart.updateQuantity(variantId, 1));
         el.querySelector('.btn-remove-item').addEventListener('click', () => cart.removeItem(variantId));
+        const rereserveBtn = el.querySelector('.btn-rereserve-item');
+        if (rereserveBtn) {
+          rereserveBtn.addEventListener('click', async () => {
+            rereserveBtn.disabled = true;
+            rereserveBtn.textContent = 'Checking...';
+            await cart.rereserveItem(variantId);
+          });
+        }
       });
     }
   }
@@ -208,6 +242,39 @@ export function createCartDrawer(onCheckout, onExplore) {
   cart.subscribe(renderWithCapabilities);
   capabilities.subscribe(() => renderWithCapabilities(cart.getState()));
 
+  function startHoldTicker() {
+    stopHoldTicker();
+    if (typeof setInterval === 'undefined') return;
+    holdTicker = setInterval(() => {
+      const state = cart.getState();
+      const now = Date.now();
+      let needsFullRender = false;
+      for (const item of state.items) {
+        if (!item.hold_expires_at && !item.hold_expired) continue;
+        const holdInfo = formatHoldCountdown(item.hold_expires_at, now, item.hold_expired);
+        const pill = drawer.querySelector(`.hold-timer-pill[data-hold-variant="${String(item.variant_id)}"]`);
+        if (holdInfo.status === 'expired' && !item.hold_expired) {
+          item.hold_expired = true;
+          needsFullRender = true;
+        } else if (pill && holdInfo.status !== 'none') {
+          pill.className = `hold-timer-pill hold-timer-${holdInfo.status} price-tabular`;
+          pill.textContent = holdInfo.label;
+        }
+      }
+      if (needsFullRender) {
+        renderWithCapabilities(cart.getState());
+      }
+    }, 1000);
+    if (typeof holdTicker?.unref === 'function') holdTicker.unref();
+  }
+
+  function stopHoldTicker() {
+    if (holdTicker) {
+      clearInterval(holdTicker);
+      holdTicker = null;
+    }
+  }
+
   function open() {
     cachedSettings = cachedSettings || getCachedStoreSettings();
     renderWithCapabilities(cart.getState());
@@ -223,11 +290,13 @@ export function createCartDrawer(onCheckout, onExplore) {
         .catch(() => {});
     }
     overlay.open();
+    startHoldTicker();
     // Reconcile with API in background when drawer is opened
     cart.reconcileWithApi();
   }
 
   function close() {
+    stopHoldTicker();
     overlay.close();
   }
 

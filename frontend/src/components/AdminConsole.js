@@ -61,6 +61,7 @@ import {
   scrollToElementTop,
 } from '../utils/adminLoadMore.js';
 import { formatPkr, parseCatalogPkr } from '../utils/money.js';
+import { openStockStream } from '../utils/stockStream.js';
 import { mountCatalogSection } from './admin/CatalogWorkspace.js';
 import { mountStockHolds } from './admin/StockHolds.js';
 import {orderEvidence, returnEvidence, mountFundsReview, mountAccessRecovery} from './admin/OrderEvidence.js';
@@ -115,6 +116,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   let supplierDetailView = null;
   let pendingCatalogOptions = null;
   let stockHoldViews = [];
+  let inventoryStockStream = null;
 
   function navigatePath(path) {
     if (typeof onNavigatePath === 'function') {
@@ -713,6 +715,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   function renderLogin(message = '') {
     settlementGeneration++;
     stockHoldViews.forEach(view => view.destroy()); stockHoldViews = [];
+    inventoryStockStream?.close(); inventoryStockStream = null;
     catalogView?.destroy(); catalogView = null;
     customersView?.destroy(); customersView = null;
     authGeneration++;
@@ -840,6 +843,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     const generation = authGeneration;
     const view = ++viewGeneration;
     stockHoldViews.forEach(v => v.destroy()); stockHoldViews = [];
+    inventoryStockStream?.close(); inventoryStockStream = null;
     catalogView?.destroy(); catalogView = null;
     customersView?.destroy(); customersView = null;
     orderDetailView?.destroy?.(); orderDetailView = null;
@@ -1979,6 +1983,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const totalSkus = items.length;
       const totalPhysical = items.reduce((sum, it) => sum + (it.physical_on_hand || 0), 0);
       const totalHeld = items.reduce((sum, it) => sum + (it.held_reservations || 0), 0);
+      const totalCartHeld = items.reduce((sum, it) => sum + (it.cart_held_quantity ?? it.cart_held ?? 0), 0);
+      const totalOrderHeld = items.reduce((sum, it) => sum + (it.order_held_quantity ?? it.order_held ?? Math.max(0, (it.held_reservations || 0) - (it.cart_held_quantity ?? it.cart_held ?? 0))), 0);
       const lowCount = items.filter(it => it.available_to_sell < 3 && it.available_to_sell > 0).length;
       const zeroCount = items.filter(it => it.available_to_sell === 0).length;
       const normalCount = items.filter(it => it.available_to_sell >= 3).length;
@@ -2018,6 +2024,15 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         return '#4ADE80';
       }
 
+      function heldBreakdownHtml(it) {
+        const cartHeld = it.cart_held_quantity ?? it.cart_held ?? 0;
+        const orderHeld = it.order_held_quantity ?? it.order_held ?? Math.max(0, (it.held_reservations || 0) - cartHeld);
+        const cartPill = cartHeld > 0
+          ? `<span class="inv-cart-held-pill is-live" title="Temporarily reserved in customer carts">${cartHeld} in cart${cartHeld === 1 ? '' : 's'}</span>`
+          : `<span class="inv-cart-held-pill is-zero">0 in carts</span>`;
+        return `<div class="inv-held-breakdown"><span class="inv-order-held-tag">${orderHeld} order${orderHeld === 1 ? '' : 's'}</span> ${cartPill}</div>`;
+      }
+
       function renderDesktopRowHtml(it) {
         const thumbUrl = sanitizeMediaUrl(it.image_url, '/images/storefront-empty.svg');
         const alertTag = it.has_open_shortage
@@ -2053,7 +2068,8 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             </div>
           </td>
           <td style="color: #FBBF24;">
-            <strong>${it.held_reservations}</strong>
+            <strong class="inv-held-total">${it.held_reservations}</strong>
+            ${heldBreakdownHtml(it)}
             <details class="inv-holds-details">
               <summary>See reserved orders</summary>
               <div data-inventory-holds="${escapeHtml(it.supplier_variant_id)}"></div>
@@ -2064,7 +2080,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
               ${it.available_to_sell}
             </span>
           </td>
-          <td>
+          <td class="inv-status-cell">
             ${statusBadgeHtml(it.available_to_sell)}
           </td>
         </tr>
@@ -2088,15 +2104,16 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
                 <div class="inv-card-meta">${escapeHtml(it.supplier_name || 'AlphaZee Direct')} · ${escapeHtml([it.color, it.size].filter(Boolean).join(' / ') || 'Standard')}</div>
               </div>
             </div>
-            ${statusBadgeHtml(it.available_to_sell)}
+            <div class="inv-card-status">${statusBadgeHtml(it.available_to_sell)}</div>
           </div>
           <div>
             <span class="inv-sku-pill">${escapeHtml(it.sku)}</span>
           </div>
           <div class="inv-card-body">
             <div>
-              <div class="inv-card-metric-label">Held Orders</div>
-              <div class="inv-card-metric-val" style="color: #FBBF24;">${it.held_reservations}</div>
+              <div class="inv-card-metric-label">Order & Cart Holds</div>
+              <div class="inv-card-metric-val inv-held-total" style="color: #FBBF24;">${it.held_reservations}</div>
+              ${heldBreakdownHtml(it)}
             </div>
             <div>
               <div class="inv-card-metric-label">Available to Sell</div>
@@ -2136,19 +2153,20 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           <div class="inv-header-stats">
             <div class="inv-stat-card">
               <div class="inv-stat-label">Total SKUs</div>
-              <div class="inv-stat-val is-accent">${totalSkus}</div>
+              <div class="inv-stat-val is-accent" id="inv-kpi-skus">${totalSkus}</div>
             </div>
             <div class="inv-stat-card">
               <div class="inv-stat-label">Physical Stock</div>
-              <div class="inv-stat-val">${totalPhysical}</div>
+              <div class="inv-stat-val" id="inv-kpi-physical">${totalPhysical}</div>
             </div>
             <div class="inv-stat-card">
-              <div class="inv-stat-label">Held in Orders</div>
-              <div class="inv-stat-val is-warning">${totalHeld}</div>
+              <div class="inv-stat-label">Held Stock</div>
+              <div class="inv-stat-val is-warning" id="inv-kpi-held">${totalHeld}</div>
+              <div class="inv-stat-sub" id="inv-kpi-held-sub">${totalOrderHeld} orders · ${totalCartHeld} in carts (temp)</div>
             </div>
             <div class="inv-stat-card">
               <div class="inv-stat-label">Low Stock (< 3)</div>
-              <div class="inv-stat-val ${lowCount > 0 ? 'is-alert' : 'is-success'}">${lowCount}</div>
+              <div class="inv-stat-val ${lowCount > 0 ? 'is-alert' : 'is-success'}" id="inv-kpi-low">${lowCount}</div>
             </div>
           </div>
 
@@ -2496,6 +2514,89 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     }
 
     renderInventoryView();
+
+    function applyInventoryStreamUpdate(evt) {
+      if (view !== viewGeneration || !authenticated) {
+        inventoryStockStream?.close();
+        inventoryStockStream = null;
+        return;
+      }
+      const item = items.find(it =>
+        (evt.supplier_variant_id && it.supplier_variant_id === evt.supplier_variant_id) ||
+        (evt.variant_id != null && it.variant_id === evt.variant_id)
+      );
+      if (!item) return;
+
+      const prevPhysical = item.physical_on_hand;
+      if (evt.physical != null) item.physical_on_hand = evt.physical;
+      item.order_held_quantity = evt.order_held;
+      item.cart_held_quantity = evt.cart_held;
+      item.held_reservations = evt.held;
+      item.available_to_sell = evt.available != null
+        ? evt.available
+        : Math.max(0, (item.physical_on_hand || 0) - item.held_reservations);
+      if (evt.version != null) item.version = evt.version;
+
+      // Patch KPIs in-place
+      const kpiPhys = container.querySelector('#inv-kpi-physical');
+      const kpiHeld = container.querySelector('#inv-kpi-held');
+      const kpiHeldSub = container.querySelector('#inv-kpi-held-sub');
+      const kpiLow = container.querySelector('#inv-kpi-low');
+      if (kpiPhys) kpiPhys.textContent = String(items.reduce((s, it) => s + (it.physical_on_hand || 0), 0));
+      if (kpiHeld) kpiHeld.textContent = String(items.reduce((s, it) => s + (it.held_reservations || 0), 0));
+      if (kpiHeldSub) {
+        const ordSum = items.reduce((s, it) => s + (it.order_held_quantity ?? it.order_held ?? Math.max(0, (it.held_reservations || 0) - (it.cart_held_quantity ?? it.cart_held ?? 0))), 0);
+        const cartSum = items.reduce((s, it) => s + (it.cart_held_quantity ?? it.cart_held ?? 0), 0);
+        kpiHeldSub.textContent = `${ordSum} orders · ${cartSum} in carts (temp)`;
+      }
+      if (kpiLow) {
+        const lc = items.filter(it => it.available_to_sell < 3 && it.available_to_sell > 0).length;
+        kpiLow.textContent = String(lc);
+        kpiLow.className = `inv-stat-val ${lc > 0 ? 'is-alert' : 'is-success'}`;
+      }
+
+      // Patch matching desktop row & mobile card in-place without clobbering active inputs or scroll
+      [...container.querySelectorAll('.inv-row'), ...container.querySelectorAll('.inv-card')].forEach(el => {
+        if (el.getAttribute('data-id') !== item.supplier_variant_id) return;
+        const stepperInput = el.querySelector('.inv-stepper-input');
+        const hasPendingEdit = stepperInput && Number(stepperInput.value) !== prevPhysical;
+        if (stepperInput && document.activeElement !== stepperInput && !hasPendingEdit) {
+          stepperInput.value = String(item.physical_on_hand);
+        }
+        const heldTotal = el.querySelector('.inv-held-total');
+        if (heldTotal) heldTotal.textContent = String(item.held_reservations);
+        const breakdown = el.querySelector('.inv-held-breakdown');
+        if (breakdown) {
+          const c = item.cart_held_quantity ?? 0;
+          const o = item.order_held_quantity ?? 0;
+          breakdown.innerHTML = `<span class="inv-order-held-tag">${o} order${o === 1 ? '' : 's'}</span> ${
+            c > 0
+              ? `<span class="inv-cart-held-pill is-live" title="Temporarily reserved in customer carts">${c} in cart${c === 1 ? '' : 's'}</span>`
+              : `<span class="inv-cart-held-pill is-zero">0 in carts</span>`
+          }`;
+        }
+        const availEl = el.querySelector('.inv-avail-val');
+        if (availEl && !hasPendingEdit) {
+          availEl.textContent = String(item.available_to_sell);
+          availEl.style.color = item.available_to_sell === 0 ? '#F87171' : (item.available_to_sell < 3 ? '#FBBF24' : '#4ADE80');
+        }
+        const badgeHtml = item.available_to_sell === 0
+          ? '<span class="inv-status-pill is-out-of-stock"><span class="inv-pill-dot is-alert"></span>Out of stock</span>'
+          : item.available_to_sell < 3
+            ? '<span class="inv-status-pill is-low-stock"><span class="inv-pill-dot is-warn"></span>Low stock (< 3)</span>'
+            : '<span class="inv-status-pill is-in-stock"><span class="inv-pill-dot is-success"></span>Normal stock</span>';
+        const statusCell = el.querySelector('.inv-status-cell') || el.querySelector('.inv-card-status');
+        if (statusCell) statusCell.innerHTML = badgeHtml;
+        if (el.classList?.contains('inv-card')) {
+          const sumEl = el.querySelector('.inv-holds-details summary');
+          if (sumEl) sumEl.textContent = `See reserved orders (${item.held_reservations})`;
+        }
+        el.classList?.add('inv-live-pulse');
+        setTimeout(() => el.classList?.remove('inv-live-pulse'), 1200);
+      });
+    }
+
+    inventoryStockStream = openStockStream('/api/v1/admin/stock-stream', applyInventoryStreamUpdate);
   }
 
   // 4. Coupons Tab
@@ -4182,6 +4283,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
         document.getElementById?.('app')?.classList?.remove('admin-app-lock');
       }
       stockHoldViews.forEach(v => v.destroy()); stockHoldViews = [];
+      inventoryStockStream?.close(); inventoryStockStream = null;
       catalogView?.destroy(); catalogView = null;
       customersView?.destroy(); customersView = null;
       supplierDetailView?.destroy?.(); supplierDetailView = null;

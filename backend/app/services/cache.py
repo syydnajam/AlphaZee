@@ -255,6 +255,7 @@ _STOCK_TABLES = frozenset({
     "supplier_variants",
     "inventory_balances",
     "stock_reservations",
+    "cart_holds",
     "stock_events",
     "suppliers",
     "vendor_stock_shortages",

@@ -741,6 +741,11 @@ export function createStoreSettingsComponent() {
                 <input type="number" id="input-staleness-threshold" value="${s.stock_staleness_threshold_days}" min="1" step="1" class="admin-input" style="width: 100%; font-variant-numeric: tabular-nums;" required>
                 <p class="set-card-desc">Unverified vendor stock records trigger verification alerts after N days.</p>
               </div>
+              <div>
+                <label for="input-cart-hold-ttl-minutes" style="display: block; font-size: 0.75rem; color: var(--admin-text-secondary); margin-bottom: 6px;">Cart Reservation Window (Minutes)</label>
+                <input type="number" id="input-cart-hold-ttl-minutes" value="${s.cart_hold_ttl_minutes ?? 15}" min="5" max="30" step="1" class="admin-input" style="width: 100%; font-variant-numeric: tabular-nums;" required>
+                <p class="set-card-desc">Temporary hold duration (5–30 minutes, default 15) before unpurchased cart items return to stock.</p>
+              </div>
             </div>
           </div>
         </div>
@@ -1843,6 +1848,7 @@ export function createStoreSettingsComponent() {
             free_shipping_threshold_minor: freePkr !== null ? Math.round(freePkr * 100) : null,
             low_stock_threshold: parseInt(container.querySelector('#input-low-stock-threshold').value, 10),
             stock_staleness_threshold_days: parseInt(container.querySelector('#input-staleness-threshold').value, 10),
+            cart_hold_ttl_minutes: Math.min(30, Math.max(5, parseInt(container.querySelector('#input-cart-hold-ttl-minutes')?.value, 10) || 15)),
           };
           payload.expected_version = currentSettings.version;
           const res = await updateAdminStoreSettings(payload);

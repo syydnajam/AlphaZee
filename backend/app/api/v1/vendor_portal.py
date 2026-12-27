@@ -298,6 +298,8 @@ def update_vendor_count_endpoint(
             request_ref=payload.request_ref,
         )
         db.commit()
+        from app.services.stock_events import publish_stock_update
+        publish_stock_update([variant_id], db)
         return VendorStockCountUpdateResponse(**res)
     except StaleInventoryError as stale_err:
         db.rollback()
@@ -334,6 +336,8 @@ def report_shortage_endpoint(
             note=payload.note,
         )
         db.commit()
+        from app.services.stock_events import publish_stock_update
+        publish_stock_update([variant_id], db)
         return VendorShortageResponse(
             id=shortage.id,
             variant_id=shortage.variant_id,

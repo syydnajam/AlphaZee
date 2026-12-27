@@ -13869,3 +13869,67 @@ img.is-mem-unloaded {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+
+/* Real-time cart hold breakdown & live SSE pulse */
+.inv-stat-sub {
+  font-size: 0.72rem;
+  color: var(--admin-text-secondary);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.inv-held-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.inv-order-held-tag {
+  color: var(--admin-text-secondary);
+}
+.inv-cart-held-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.inv-cart-held-pill.is-live {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.inv-cart-held-pill.is-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+  animation: invCartPulse 1.8s ease-in-out infinite;
+}
+.inv-cart-held-pill.is-zero {
+  color: var(--admin-text-muted, rgba(255, 255, 255, 0.45));
+}
+.inv-live-pulse {
+  animation: invRowFlash 1.2s ease-out;
+}
+@keyframes invCartPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+@keyframes invRowFlash {
+  0% { background-color: rgba(245, 158, 11, 0.16); }
+  100% { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inv-cart-held-pill.is-live::before,
+  .inv-live-pulse {
+    animation: none;
+  }
+}

@@ -16,13 +16,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session
 
 from app.models.inventory import (
     ALLOWED_RESERVATION_STAGES,
     OPEN_RESERVATION_STAGES,
     TERMINAL_RESERVATION_STAGES,
+    CartHold,
     InventoryBalance,
     StockReservation,
     SupplierVariant,
@@ -45,13 +46,15 @@ class InvalidReservationTransitionError(Exception):
 
 @dataclass(frozen=True)
 class InventorySummary:
-    """Owner inventory status triple with order breakdown."""
+    """Owner inventory status triple with order and cart hold breakdown."""
 
     supplier_variant_id: uuid.UUID
     physical: int
     held: int
     available: int
     open_reservations: list[dict]
+    order_held: int = 0
+    cart_held: int = 0
 
     @property
     def display_line(self) -> str:
@@ -66,6 +69,8 @@ class InventoryMetricSnapshot:
     held: int
     available: int
     version: int
+    order_held: int = 0
+    cart_held: int = 0
 
 
 def get_inventory_metrics_bulk(
@@ -82,20 +87,38 @@ def get_inventory_metrics_bulk(
             select(InventoryBalance).where(InventoryBalance.supplier_variant_id.in_(sv_ids))
         )
     }
-    held_map = {
-        sv_id: int(qty or 0)
-        for sv_id, qty in db.execute(
-            select(
-                StockReservation.supplier_variant_id,
-                func.coalesce(func.sum(StockReservation.quantity), 0),
-            )
-            .where(
-                StockReservation.supplier_variant_id.in_(sv_ids),
-                holding_predicate(),
-            )
-            .group_by(StockReservation.supplier_variant_id)
-        ).all()
-    }
+    now = _utcnow()
+    res_q = (
+        select(
+            StockReservation.supplier_variant_id.label("sv_id"),
+            func.coalesce(func.sum(StockReservation.quantity), 0).label("order_qty"),
+            literal(0).label("cart_qty"),
+        )
+        .where(
+            StockReservation.supplier_variant_id.in_(sv_ids),
+            holding_predicate(),
+        )
+        .group_by(StockReservation.supplier_variant_id)
+    )
+    cart_q = (
+        select(
+            CartHold.supplier_variant_id.label("sv_id"),
+            literal(0).label("order_qty"),
+            func.coalesce(func.sum(CartHold.quantity), 0).label("cart_qty"),
+        )
+        .where(
+            CartHold.supplier_variant_id.in_(sv_ids),
+            CartHold.expires_at > now,
+        )
+        .group_by(CartHold.supplier_variant_id)
+    )
+    held_map: dict[uuid.UUID, int] = {}
+    cart_held_map: dict[uuid.UUID, int] = {}
+    for sv_id, o_qty, c_qty in db.execute(res_q.union_all(cart_q)).all():
+        if o_qty:
+            held_map[sv_id] = held_map.get(sv_id, 0) + int(o_qty)
+        if c_qty:
+            cart_held_map[sv_id] = cart_held_map.get(sv_id, 0) + int(c_qty)
     from app.models.vendor_portal import VendorStockShortage
 
     open_shortages = set(
@@ -111,18 +134,22 @@ def get_inventory_metrics_bulk(
     for sv in mappings:
         balance = balances.get(sv.id)
         physical = balance.on_hand if balance is not None else 0
-        held = held_map.get(sv.id, 0)
+        order_held = held_map.get(sv.id, 0)
+        cart_held = cart_held_map.get(sv.id, 0)
+        held = order_held + cart_held
         shortage = (sv.supplier_id, sv.variant_id) in open_shortages
         available = (
             0
             if shortage or (balance and balance.ownership_review_required)
-            else max(0, physical - held)
+            else max(0, physical - order_held - cart_held)
         )
         metrics[sv.id] = InventoryMetricSnapshot(
             physical=physical,
             held=held,
             available=available,
             version=balance.version if balance is not None else 1,
+            order_held=order_held,
+            cart_held=cart_held,
         )
     return metrics
 
@@ -149,9 +176,20 @@ def get_inventory_summary(
     )
     open_res = db.scalars(stmt).all()
 
-    held = sum(r.quantity for r in open_res)
+    order_held = sum(r.quantity for r in open_res)
+    now = _utcnow()
+    cart_held = int(
+        db.scalar(
+            select(func.coalesce(func.sum(CartHold.quantity), 0)).where(
+                CartHold.supplier_variant_id == supplier_variant_id,
+                CartHold.expires_at > now,
+            )
+        )
+        or 0
+    )
+    held = order_held + cart_held
     from app.services.stock_safety import has_open_shortage
-    available = 0 if has_open_shortage(db, supplier_variant_id) or (balance and balance.ownership_review_required) else max(0, physical - held)
+    available = 0 if has_open_shortage(db, supplier_variant_id) or (balance and balance.ownership_review_required) else max(0, physical - order_held - cart_held)
 
     open_breakdown = [
         {
@@ -170,6 +208,8 @@ def get_inventory_summary(
         held=held,
         available=available,
         open_reservations=open_breakdown,
+        order_held=order_held,
+        cart_held=cart_held,
     )
 
 
@@ -224,7 +264,18 @@ def create_stock_reservation(
             holding_predicate(),
         )
     )
-    held = int(db.scalar(held_stmt) or 0)
+    order_held = int(db.scalar(held_stmt) or 0)
+    now = _utcnow()
+    cart_held = int(
+        db.scalar(
+            select(func.coalesce(func.sum(CartHold.quantity), 0)).where(
+                CartHold.supplier_variant_id == supplier_variant_id,
+                CartHold.expires_at > now,
+            )
+        )
+        or 0
+    )
+    held = order_held + cart_held
     _check_balance_available(
         supplier_variant_id=supplier_variant_id,
         balance=balance,
@@ -280,6 +331,8 @@ def validate_and_lock_batch_stock(
     db: Session,
     mappings: Sequence[SupplierVariant],
     quantities_by_sv: dict[uuid.UUID, int],
+    *,
+    exclude_cart_session_hash: str | None = None,
 ) -> dict[uuid.UUID, InventoryBalance]:
     """Acquire sorted FOR UPDATE balance locks and verify batch stock availability once."""
     if not mappings:
@@ -324,12 +377,30 @@ def validate_and_lock_batch_stock(
             .group_by(StockReservation.supplier_variant_id)
         ).all()
     }
+    now = _utcnow()
+    cart_hold_filters = [
+        CartHold.supplier_variant_id.in_(sorted_sv_ids),
+        CartHold.expires_at > now,
+    ]
+    if exclude_cart_session_hash:
+        cart_hold_filters.append(CartHold.session_hash != exclude_cart_session_hash)
+    cart_held_map = {
+        sv_id: int(qty or 0)
+        for sv_id, qty in db.execute(
+            select(
+                CartHold.supplier_variant_id,
+                func.coalesce(func.sum(CartHold.quantity), 0),
+            )
+            .where(*cart_hold_filters)
+            .group_by(CartHold.supplier_variant_id)
+        ).all()
+    }
     for sv in mappings:
         _check_balance_available(
             supplier_variant_id=sv.id,
             balance=balances.get(sv.id),
             has_shortage=(sv.supplier_id, sv.variant_id) in open_shortages,
-            held=held_map.get(sv.id, 0),
+            held=held_map.get(sv.id, 0) + cart_held_map.get(sv.id, 0),
             quantity=quantities_by_sv[sv.id],
         )
     return balances

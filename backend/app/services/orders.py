@@ -16,11 +16,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.catalog import AvailabilityStatus, Collection, Product, Variant
-from app.models.inventory import StockReservation, SupplierVariant
+from app.models.inventory import CartHold, StockReservation, SupplierVariant
 from app.models.orders import (
     ALLOWED_PAYMENT_METHODS,
     Order,
@@ -83,6 +83,7 @@ class CreateOrderDTO:
     expected_total_minor: int | None = None
     account_password: str | None = None
     authenticated_customer_id: uuid.UUID | None = None
+    cart_session_hash: str | None = None
 
 
 class CheckoutAttemptConflict(ValueError):
@@ -283,6 +284,7 @@ def place_order(db: Session, order_data: CreateOrderDTO) -> Order:
         db,
         [prep["active_sv"] for prep in line_preparations],
         quantities_by_sv,
+        exclude_cart_session_hash=order_data.cart_session_hash,
     )
 
     total_minor = max(0, subtotal_minor - discount_amount_minor + shipping_fee_minor)
@@ -391,6 +393,13 @@ def place_order(db: Session, order_data: CreateOrderDTO) -> Order:
         for prep, line in zip(line_preparations, order_lines)
     ]
     create_stock_reservations_batch(db, reservation_requests)
+    if order_data.cart_session_hash:
+        db.execute(
+            delete(CartHold).where(
+                CartHold.session_hash == order_data.cart_session_hash,
+                CartHold.supplier_variant_id.in_(list(quantities_by_sv.keys())),
+            )
+        )
     order._newly_placed = True
     return order
 

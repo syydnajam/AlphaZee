@@ -48,8 +48,10 @@ export function mountStockHolds(host, id, initial, isCurrent = () => true) {
       resetAttrs: 'data-holds-collapse',
       topAttrs: 'data-holds-top',
     });
-    host.innerHTML = `<p>Physical <strong>${data.physical_on_hand}</strong> / Reserved <strong>${data.held_reservations}</strong> / Available <strong>${data.available_to_sell}</strong></p>
-      <p>${data.held_reservations} units reserved across ${totalCount} holds.</p>
+    const cartHeld = data.cart_held_quantity ?? data.cart_held ?? 0;
+    const orderHeld = data.order_held_quantity ?? data.order_held ?? Math.max(0, (data.held_reservations || 0) - cartHeld);
+    host.innerHTML = `<p>Physical <strong>${data.physical_on_hand}</strong> / Order Holds <strong>${orderHeld}</strong> / In Carts (Temp) <strong>${cartHeld}</strong> / Available <strong>${data.available_to_sell}</strong></p>
+      <p>${orderHeld} units reserved across ${totalCount} order holds${cartHeld > 0 ? ` · ${cartHeld} temporarily in customer carts` : ''}.</p>
       <ul>${(data.holds || []).map(h => `<li>${h.quantity} units · ${esc(h.stage)}${h.legacy_stock_hold ? ' · legacy reconciliation required' : ''} · ${h.order_link
         ? `<a class="admin-return-link" href="${adminPath(`orders/${encodeURIComponent(h.order_id)}`)}">Order #${esc(h.order_number)}</a>` : 'Order reference unavailable (retained legacy hold)'}</li>`).join('') || '<li>No active holds.</li>'}</ul>
       ${loadMoreHtml}

@@ -197,9 +197,15 @@ def _build_product_detail(product, db=None) -> ProductDetailSchema:
 
     variants = [VariantSchema.from_orm_model(v) for v in sorted(product.variants, key=lambda row: row.id) if v.is_active]
     if db is not None:
-        from app.queries.catalog_stock import public_availability
-        availability = public_availability(db, product.variants)
-        for variant in variants: variant.availability = availability[variant.id]
+        from app.queries.catalog_stock import public_variant_stock_details
+        stock_details = public_variant_stock_details(db, product.variants)
+        for variant in variants:
+            info = stock_details.get(variant.id)
+            if info:
+                variant.availability = info['availability']
+                variant.stock_status = info['stock_status']
+                variant.low_stock_count = info['low_stock_count']
+                variant.cart_held_any = info['cart_held_any']
 
     return ProductDetailSchema(
         id=product.id,

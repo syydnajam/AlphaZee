@@ -679,3 +679,60 @@ body:has(.vendor-portal-container) {
 @media (prefers-reduced-motion: reduce) {
   .vendor-portal-container * { animation: none; transition: none; }
 }
+
+/* Real-time cart hold breakdown & live SSE pulse */
+.vp-stat-sub {
+  font-size: 0.72rem;
+  color: var(--vp-muted, #64748b);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.vp-held-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.vp-order-held-tag {
+  color: var(--vp-muted, #64748b);
+}
+.vp-cart-held-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.vp-cart-held-pill.is-live {
+  background: rgba(245, 158, 11, 0.15);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.vp-cart-held-pill.is-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  animation: vpCartPulse 1.8s ease-in-out infinite;
+}
+.vp-cart-held-pill.is-zero {
+  color: var(--vp-muted, #94a3b8);
+}
+.vp-live-pulse {
+  animation: vpRowFlash 1.2s ease-out;
+}
+@keyframes vpCartPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+@keyframes vpRowFlash {
+  0% { background-color: rgba(245, 158, 11, 0.14); }
+  100% { background-color: transparent; }
+}

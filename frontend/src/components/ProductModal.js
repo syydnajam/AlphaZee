@@ -2,6 +2,7 @@ import { createOverlay } from '../utils/overlay.js';
 import { cart } from '../utils/cart.js';
 import { capabilities } from '../utils/capabilities.js';
 import { fetchProductBySlug, fetchProductById } from '../utils/api.js';
+import { formatVariantStockStatus } from '../utils/stockStatus.js';
 import { mountProductGallery } from './ProductGallery.js';
 import { variantImage } from '../utils/productMedia.js';
 import { extractPriceMinor, formatDisplayPrice } from '../utils/money.js';
@@ -94,14 +95,19 @@ export function createProductModal(onAddedToCart) {
       ? extractPriceMinor(activeVariant.price ?? activeVariant.price_minor)
       : null;
     const hasValidPrice = activePriceMinor !== null;
-    const isAvailable = Boolean(activeVariant && activeVariant.availability === 'available');
+    const stockInfo = formatVariantStockStatus(activeVariant);
+    const isAvailable = stockInfo.canAdd;
     const priceText = activeVariant
       ? (hasValidPrice ? formatDisplayPrice(activeVariant.price ?? activePriceMinor) : 'Price unavailable')
       : 'Combination unavailable';
     const canAddToCart = Boolean(activeVariant && isAvailable && hasValidPrice);
     const statusText = !activeVariant
       ? 'Combination Unavailable'
-      : (!hasValidPrice ? 'Price Unavailable' : (isAvailable ? 'Available' : 'Currently Unavailable'));
+      : (!hasValidPrice ? 'Price Unavailable' : stockInfo.label);
+    const statusTone = !activeVariant || !hasValidPrice ? 'out-of-stock' : stockInfo.tone;
+    const ctaText = !activeVariant
+      ? 'Unavailable Combination'
+      : (!isAvailable ? stockInfo.ctaLabel : (!hasValidPrice ? 'Price Unavailable' : `Add to Cart • ${priceText}`));
     const safeTitle = escapeHtml(currentProduct.title);
     const safeDesc = escapeHtml(currentProduct.description || '');
 
@@ -109,8 +115,9 @@ export function createProductModal(onAddedToCart) {
       <div class="modal-img-wrapper"></div>
 
       <div class="modal-details">
-        <span class="badge ${canAddToCart ? 'badge-accent' : 'badge-neutral'}" style="align-self: flex-start; margin-bottom: 8px;">
-          ${statusText}
+        <span class="stock-status-pill stock-status-${statusTone}" id="modal-stock-status" data-stock-status="${activeVariant ? stockInfo.status : 'out_of_stock'}" style="align-self: flex-start; margin-bottom: 8px;">
+          <span class="stock-status-dot" aria-hidden="true"></span>
+          <span class="stock-status-text">${escapeHtml(statusText)}</span>
         </span>
         <h2 style="font-size: 1.5rem; font-weight: 700; margin-bottom: 4px;">${safeTitle}</h2>
         <div style="font-size: 1.35rem; font-weight: 700; color: var(--color-accent); margin-bottom: 12px;">
@@ -177,7 +184,7 @@ export function createProductModal(onAddedToCart) {
             id="btn-modal-add-to-cart" 
             style="width: 100%; min-height: 48px;"
             ${!canAddToCart ? 'disabled' : ''}>
-            ${!activeVariant ? 'Unavailable Combination' : (!isAvailable ? 'Out of Stock' : (!hasValidPrice ? 'Price Unavailable' : `Add to Cart • ${priceText}`))}
+            ${escapeHtml(ctaText)}
           </button>
           <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.75rem; color: var(--color-text-muted);">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;">

@@ -32,6 +32,7 @@ from app.models.orders import Order, OrderLine, PaymentReceipt
 from app.models.owned_stock import OwnedStockAllocation, OwnedStockLot
 from app.models.returns import OrderReturn
 from app.services.payment_evidence import payment_evidence_response
+from app.services.stock_events import publish_stock_update
 from app.queries.catalog_stock import public_availability as compute_public_availability, variant_stock as compute_variant_stock
 from app.queries.stock_rules import holding_predicate
 from app.models.shipments import Shipment, ShipmentAllocation
@@ -269,6 +270,8 @@ def get_inventory_summary_endpoint(db: Session = Depends(get_db)) -> InventorySu
                 color=variant.color if variant else None,
                 physical_on_hand=summary.physical,
                 held_reservations=summary.held,
+                order_held=summary.order_held,
+                cart_held=summary.cart_held,
                 available_to_sell=summary.available,
                 version=summary.version,
                 product_id=product.id if product else None,
@@ -660,6 +663,8 @@ def get_inventory_detail_endpoint(
         gallery_urls=gallery_urls,
         physical_on_hand=summary.physical,
         held_reservations=summary.held,
+        order_held=summary.order_held,
+        cart_held=summary.cart_held,
         available_to_sell=summary.available,
         version=balance.version if balance else 0,
         last_counted_at=balance.last_counted_at if balance else None,
@@ -731,9 +736,11 @@ def adjust_inventory_endpoint(
             detail=str(err),
         ) from err
 
+    sv = db.get(SupplierVariant, payload.supplier_variant_id)
+    if sv is not None:
+        publish_stock_update([sv.variant_id], db)
     summary = get_stock_summary(db, payload.supplier_variant_id)
     balance = db.get(InventoryBalance, payload.supplier_variant_id)
-    sv = db.get(SupplierVariant, payload.supplier_variant_id)
     variant = sv.variant if sv else None
     product = variant.product if variant else None
 
@@ -748,6 +755,8 @@ def adjust_inventory_endpoint(
         color=variant.color if variant else None,
         physical_on_hand=summary.physical,
         held_reservations=summary.held,
+        order_held=summary.order_held,
+        cart_held=summary.cart_held,
         available_to_sell=summary.available,
         version=balance.version if balance else 1,
     )
@@ -1308,6 +1317,7 @@ def cancel_order_endpoint(
         order = cancel_order(db, order_id=order_id)
         db.commit()
         db.refresh(order)
+        publish_stock_update([l.variant_id for l in order.lines if l.variant_id is not None], db)
     except OrderNotCancellableError as err:
         db.rollback()
         raise HTTPException(
@@ -1345,6 +1355,7 @@ def initiate_rto_endpoint(
         )
         db.commit()
         db.refresh(shipment.order)
+        publish_stock_update([l.variant_id for l in shipment.order.lines if l.variant_id is not None], db)
         return _order_to_response(shipment.order)
     except OrderNotDispatchableError as err:
         db.rollback()
@@ -1377,6 +1388,7 @@ def receive_rto_endpoint(
         shipment = receive_rto_parcel(db, order_id=order_id, received_quantities=received)
         db.commit()
         db.refresh(shipment.order)
+        publish_stock_update([l.variant_id for l in shipment.order.lines if l.variant_id is not None], db)
         return _order_to_response(shipment.order)
     except ShipmentError as err:
         db.rollback()
@@ -1411,6 +1423,7 @@ def inspect_rto_endpoint(
         )
         db.commit()
         db.refresh(shipment.order)
+        publish_stock_update([l.variant_id for l in shipment.order.lines if l.variant_id is not None], db)
         return _order_to_response(shipment.order)
     except ShipmentError as err:
         db.rollback()
@@ -2079,6 +2092,8 @@ def dispatch_order_endpoint(
         )
         db.commit()
         db.refresh(shipment)
+        if shipment.order is not None:
+            publish_stock_update([l.variant_id for l in shipment.order.lines if l.variant_id is not None], db)
         return ShipmentAdminResponseSchema.model_validate(shipment)
     except ShipmentError as e:
         db.rollback()
@@ -2122,6 +2137,8 @@ def inspect_shipment_rto_endpoint(shipment_id: uuid.UUID, payload: RtoInspection
             actor_user_id=principal.owner.user_id)
         db.commit()
         db.refresh(shipment)
+        if shipment.order is not None:
+            publish_stock_update([l.variant_id for l in shipment.order.lines if l.variant_id is not None], db)
         return ShipmentAdminResponseSchema.model_validate(shipment)
     except (ShipmentError, ValueError) as err:
         db.rollback()
@@ -2547,6 +2564,10 @@ def receive_admin_return_endpoint(return_id: uuid.UUID, payload: OrderReturnRece
                                    received_quantity=payload.received_quantity)
         db.commit()
         db.refresh(ret)
+        line_vid = db.scalar(select(OrderLine.variant_id).where(OrderLine.id == ret.order_line_id))
+        ret_vids = [vid for vid in (line_vid, ret.exchange_variant_id) if vid is not None]
+        if ret_vids:
+            publish_stock_update(ret_vids, db)
         return OrderReturnResponseSchema.from_return(ret)
     except ValueError as error:
         db.rollback()
@@ -2563,6 +2584,10 @@ def inspect_admin_return_endpoint(return_id: uuid.UUID, payload: OrderReturnInsp
             notes=payload.notes, actor_user_id=principal.owner.user_id)
         db.commit()
         db.refresh(ret)
+        line_vid = db.scalar(select(OrderLine.variant_id).where(OrderLine.id == ret.order_line_id))
+        ret_vids = [vid for vid in (line_vid, ret.exchange_variant_id) if vid is not None]
+        if ret_vids:
+            publish_stock_update(ret_vids, db)
         return OrderReturnResponseSchema.from_return(ret)
     except ValueError as error:
         db.rollback()

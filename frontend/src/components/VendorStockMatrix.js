@@ -42,8 +42,15 @@ export function createVendorStockMatrix({ items, totalItems, limit, drafts, savi
           <input id="vp-matrix-count-${id}" class="vp-input vp-matrix-stock-input" type="text" inputmode="numeric" pattern="[0-9]*" aria-describedby="vp-row-status-${id}" />
           <button type="button" class="vp-step-btn vp-inline-plus" aria-label="Increase count for ${escapeHtml(label)}">+</button>
         </div><span class="vp-recorded-count">Recorded: ${item.allocated_on_hand}</span></td>
-        <td class="vp-matrix-held"><span class="vp-mobile-label" aria-hidden="true">Holds</span>${item.held_quantity}</td>
-        <td class="vp-matrix-available"><span class="vp-mobile-label" aria-hidden="true">Available</span>${item.available_quantity}</td>
+        <td class="vp-matrix-held"><span class="vp-mobile-label" aria-hidden="true">Holds</span>${(() => {
+          const cartHeld = item.cart_held_quantity ?? item.cart_held ?? 0;
+          const orderHeld = item.order_held_quantity ?? item.order_held ?? Math.max(0, (item.held_quantity || 0) - cartHeld);
+          const cartPill = cartHeld > 0
+            ? `<span class="vp-cart-held-pill is-live" title="Temporarily in customer carts">${cartHeld} in cart${cartHeld === 1 ? '' : 's'}</span>`
+            : `<span class="vp-cart-held-pill is-zero">0 in carts</span>`;
+          return `<strong class="vp-held-total">${item.held_quantity}</strong><div class="vp-held-breakdown" title="${orderHeld} in orders · ${cartHeld} in customer carts"><span class="vp-order-held-tag">${orderHeld} order${orderHeld === 1 ? '' : 's'}</span> ${cartPill}</div>`;
+        })()}</td>
+        <td class="vp-matrix-available"><span class="vp-mobile-label" aria-hidden="true">Available</span><span class="vp-available-val">${item.available_quantity}</span></td>
         <td class="vp-matrix-actions"><div class="vp-row-buttons">
           <button type="button" class="vp-btn vp-btn-outline vp-save-row" id="vp-save-row-${id}" aria-label="Save count for ${escapeHtml(label)}">Save</button>
           <button type="button" class="vp-btn vp-btn-subtle vp-icon-button vp-update-btn" id="vp-count-open-${id}" title="Detailed count and notes" aria-label="Detailed count for ${escapeHtml(label)}">${icon('edit')}</button>

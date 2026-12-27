@@ -36,6 +36,7 @@ from app.api.v1 import analytics as analytics_router
 from app.api.v1 import auth as auth_router
 from app.api.v1 import server_monitoring as server_monitoring_router
 from app.api.v1 import catalog as catalog_router
+from app.api.v1 import cart as cart_router
 from app.api.v1 import coupons as coupons_router
 from app.api.v1 import health as health_router
 from app.api.v1 import orders as orders_router
@@ -52,6 +53,7 @@ from app.api.v1 import store_settings as store_settings_router
 from app.api.v1 import customers as customers_router
 from app.api.v1 import customer_portal as customer_portal_router
 from app.api.v1 import seo as seo_router
+from app.api.v1 import stock_stream as stock_stream_router
 from app.config import settings
 from app.services.maintenance import maintenance_lifespan
 from app.upload_intake import UploadIntakeMiddleware
@@ -90,6 +92,8 @@ app.add_middleware(
 # All public endpoints are versioned under /api/v1.
 app.include_router(health_router.router, prefix="/api/v1")
 app.include_router(catalog_router.router, prefix="/api/v1")
+app.include_router(cart_router.router, prefix="/api/v1")
+app.include_router(stock_stream_router.router, prefix="/api/v1")
 app.include_router(orders_router.router, prefix="/api/v1")
 app.include_router(coupons_router.router, prefix="/api/v1")
 app.include_router(returns_router.router, prefix="/api/v1")
@@ -145,8 +149,11 @@ async def private_owner_responses(request: Request, call_next):
         route_var.reset(rt_token)
         request_id_var.reset(token)
     response.headers['X-Request-ID'] = req_id
-    if request.url.path.startswith(('/api/v1/auth/', '/api/v1/vendor/', '/api/v1/admin/',
-                                    '/api/v1/orders', '/api/v1/returns/')):
+    if (
+        not request.url.path.endswith('/stock-stream')
+        and request.url.path.startswith(('/api/v1/auth/', '/api/v1/vendor/', '/api/v1/admin/',
+                                        '/api/v1/orders', '/api/v1/returns/'))
+    ):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Pragma'] = 'no-cache'
         response.headers['Referrer-Policy'] = 'no-referrer'

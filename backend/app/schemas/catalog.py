@@ -61,6 +61,18 @@ class VariantSchema(BaseModel):
     availability: str = Field(
         description="One of: available, unavailable, unknown."
     )
+    stock_status: str = Field(
+        default="out_of_stock",
+        description="One of: in_stock, low_stock, last_piece, held_in_carts, out_of_stock.",
+    )
+    low_stock_count: Optional[int] = Field(
+        default=None,
+        description="Populated only when 1 <= available <= 5; otherwise null.",
+    )
+    cart_held_any: bool = Field(
+        default=False,
+        description="True when one or more units are currently held in active shopper carts.",
+    )
 
     @classmethod
     def from_orm_model(cls, variant) -> "VariantSchema":  # type: ignore[override]
@@ -71,6 +83,7 @@ class VariantSchema(BaseModel):
             color=variant.color,
             price=CurrencyAmount.from_minor(variant.price_minor),
             availability=variant.availability.value,
+            stock_status="in_stock" if variant.availability.value == "available" else "out_of_stock",
         )
 
 

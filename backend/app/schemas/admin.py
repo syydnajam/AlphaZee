@@ -33,7 +33,9 @@ class InventoryMetricResponse(BaseModel):
     size: Optional[str] = None
     color: Optional[str] = None
     physical_on_hand: int = Field(description="Total physical units in warehouse/supplier premises")
-    held_reservations: int = Field(description="Units held by held/confirmed reservations or unreconciled legacy stock holds")
+    held_reservations: int = Field(description="Units held by order reservations and active cart holds")
+    order_held: int = Field(default=0, description="Units held by open order reservations")
+    cart_held: int = Field(default=0, description="Units temporarily held in active shopper carts")
     available_to_sell: int = Field(description="Net available units for new orders (Physical - Held)")
     version: int = Field(description="Optimistic concurrency control version")
     product_id: Optional[str] = None

@@ -1984,3 +1984,103 @@ export async function adminToggleCustomerAccount(customerId, isActive) {
     body: JSON.stringify({ is_active: Boolean(isActive) }),
   });
 }
+
+// ============================================================================
+// Cart Holds & Real-Time Stock Sync (SSE)
+// ============================================================================
+
+export async function fetchCartHolds() {
+  return request('/cart/holds', { cache: 'no-store' });
+}
+
+export async function putCartHold(variantId, quantity) {
+  return request(`/cart/holds/${encodeURIComponent(variantId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ quantity }),
+  });
+}
+
+export async function deleteCartHold(variantId) {
+  return request(`/cart/holds/${encodeURIComponent(variantId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function extendCartHolds() {
+  return request('/cart/holds/extend', {
+    method: 'POST',
+  });
+}
+
+/**
+ * Subscribe to a Server-Sent Events (SSE) stock stream.
+ * Safe no-op in Node/test environments where EventSource is unavailable.
+ */
+export function subscribeStockStream(url, onEvent) {
+  if (typeof EventSource === 'undefined' || !url || typeof onEvent !== 'function') {
+    return () => {};
+  }
+
+  let streamUrl = String(url);
+  if (!/^https?:\/\//i.test(streamUrl) && !streamUrl.startsWith(API_BASE)) {
+    streamUrl = streamUrl.startsWith('/') ? `${API_BASE}${streamUrl}` : `${API_BASE}/${streamUrl}`;
+  }
+
+  let closed = false;
+  let es = null;
+  let reconnectTimer = null;
+  let attempt = 0;
+
+  const handleMessage = (event) => {
+    if (closed || !event?.data) return;
+    try {
+      const data = JSON.parse(event.data);
+      onEvent(data);
+    } catch {
+      // Ignore malformed or keepalive payloads
+    }
+  };
+
+  const connect = () => {
+    if (closed) return;
+    try {
+      es = new EventSource(streamUrl, { withCredentials: true });
+    } catch {
+      return;
+    }
+
+    es.onopen = () => {
+      attempt = 0;
+    };
+
+    es.addEventListener('message', handleMessage);
+    es.addEventListener('stock_update', handleMessage);
+
+    es.onerror = () => {
+      if (closed) return;
+      const closedState = typeof EventSource !== 'undefined' && typeof EventSource.CLOSED === 'number'
+        ? EventSource.CLOSED
+        : 2;
+      if (es && es.readyState === closedState) {
+        try { es.close(); } catch {}
+        es = null;
+        const delay = Math.min(30000, 1500 * Math.pow(2, attempt++));
+        reconnectTimer = setTimeout(connect, delay);
+      }
+    };
+  };
+
+  connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (es) {
+      try { es.close(); } catch {}
+      es = null;
+    }
+  };
+}
