@@ -2,6 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createCapabilitiesStore } from '../src/utils/capabilities.js';
+
+test('capabilities store preserves easypaisa when advertised by API', async () => {
+  const store = createCapabilitiesStore(async () => ({
+    checkout_enabled: true,
+    test_mode: false,
+    payment_methods: ['cod', 'easypaisa'],
+  }));
+  await store.refresh();
+  const state = store.getState();
+  assert.equal(state.checkoutEnabled, true);
+  assert.deepEqual(state.paymentMethods, ['cod', 'easypaisa']);
+});
 
 test('CheckoutView wires EasyPaisa radio option, proof inputs, and retry recovery', () => {
   const src = readFileSync(resolve(process.cwd(), 'src/components/CheckoutView.js'), 'utf8');

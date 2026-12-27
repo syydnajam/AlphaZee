@@ -17,7 +17,7 @@ export function createCapabilitiesStore(fetchCapabilities = fetchStorefrontCapab
       loaded = true;
       const enabled = data?.checkout_enabled === true && typeof data?.test_mode === 'boolean';
       const paymentMethods = Array.isArray(data?.payment_methods)
-        ? data.payment_methods.filter(method => method === 'cod' || method === 'bank_transfer') : ['cod'];
+        ? data.payment_methods.filter(method => method === 'cod' || method === 'bank_transfer' || method === 'easypaisa') : ['cod'];
       publish({ checkoutEnabled: enabled, testMode: enabled && data.test_mode === true, paymentMethods });
     }).catch(() => {
       loaded = false;
