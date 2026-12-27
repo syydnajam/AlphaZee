@@ -9,6 +9,8 @@ import {
   fetchPaymentInstructionsPreview,
   markPaymentInstructionsSent,
   resolvePaymentReview,
+  verifyOrderPayment,
+  rejectOrderPayment,
   updateAdminShipmentStatus,
   initiateOrderRto,
   receiveOrderRto,
@@ -163,10 +165,15 @@ function buildTimelineEvents(order) {
 
 function getPrimaryAction(order) {
   const isBank = order.payment_method === 'bank_transfer';
+  const isEasypaisa = order.payment_method === 'easypaisa';
+  const isPrepaid = isBank || isEasypaisa;
   const isPaid = order.payment_status === 'verified';
   const isCancelled = order.order_status === 'cancelled';
   const shipment = (order.shipments || []).find(s => !s.replacement_return_id) || null;
 
+  if (isEasypaisa && !isPaid && !isCancelled) {
+    return { cls: 'btn-verify-easypaisa-scroll', label: 'Verify EasyPaisa', attrs: '' };
+  }
   if (order.order_status === 'placed' && !isCancelled) {
     return { cls: 'btn-confirm-supplier', label: 'Confirm Supplier', attrs: `data-order-id="${escapeHtml(order.id)}"` };
   }
@@ -179,7 +186,7 @@ function getPrimaryAction(order) {
   if (isBank && !isPaid && !isCancelled) {
     return { cls: 'btn-verify-payment', label: 'Verify Payment', attrs: `data-order-id="${escapeHtml(order.id)}"` };
   }
-  if (order.order_status === 'confirmed' && !shipment && !isCancelled && (!isBank || isPaid)) {
+  if (order.order_status === 'confirmed' && !shipment && !isCancelled && (!isPrepaid || isPaid)) {
     return { cls: 'btn-dispatch-order', label: 'Dispatch Courier', attrs: `data-order-id="${escapeHtml(order.id)}"` };
   }
   if (order.order_status === 'dispatched' && shipment && shipment.stock_reconciliation_status !== 'legacy_review') {
@@ -234,7 +241,13 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
     currentOrder = order;
 
     const isBank = order.payment_method === 'bank_transfer';
+    const isEasypaisa = order.payment_method === 'easypaisa';
     const isPaid = order.payment_status === 'verified';
+    const latestEpReceipt = isEasypaisa && (order.receipts || []).length
+      ? [...order.receipts].sort((a, b) => new Date(b.uploaded_at) - new Date(a.uploaded_at))[0]
+      : null;
+    const latestEpUrl = latestEpReceipt && !latestEpReceipt.evidence_purged_at ? receiptLink(latestEpReceipt) : null;
+    const epFraudAlerts = Array.isArray(order.payment_fraud_alerts) ? order.payment_fraud_alerts : [];
     const isDelivered = order.order_status === 'delivered';
     const isCancelled = order.order_status === 'cancelled';
     const shipment = (order.shipments || []).find(s => !s.replacement_return_id) || null;
@@ -460,6 +473,72 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
               </dl>
               <p class="ord-detail-disclaimer">Estimated contribution before overhead (packaging, marketing, returns/RTO, and fixed operating costs) — not final net profit.</p>
             </section>
+
+            ${isEasypaisa ? `
+              <section class="ord-detail-card" id="ep-admin-verify-card" style="border: 1px solid ${epFraudAlerts.length ? 'rgba(239, 68, 68, 0.5)' : isPaid ? 'rgba(16, 185, 129, 0.4)' : 'rgba(245, 158, 11, 0.45)'};">
+                <div class="ord-detail-card-head">
+                  <h3>EasyPaisa Manual Verification</h3>
+                  <span class="ord-pay-badge is-${isPaid ? 'verified' : 'pending'}">${escapeHtml(order.payment_status)}</span>
+                </div>
+                ${epFraudAlerts.length ? `
+                  <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; color: #FCA5A5; font-size: 0.8125rem;">
+                    <strong>Anti-Fraud Alert</strong>
+                    ${epFraudAlerts.map(a => `<div style="margin-top: 4px;">${escapeHtml(a.message)}</div>`).join('')}
+                  </div>
+                ` : ''}
+                ${order.payment_account_number_snapshot ? `
+                  <div style="font-size: 0.8125rem; color: var(--admin-text-secondary); margin-bottom: 12px;">
+                    Customer instructed to pay: <strong>${escapeHtml(order.payment_account_title_snapshot || 'AlphaZee')}</strong> (${escapeHtml(order.payment_account_number_snapshot)}) · Amount: <strong class="price-tabular">${escapeHtml(order.total?.formatted || formatPkr(totalMinor))}</strong>
+                  </div>
+                ` : ''}
+                ${latestEpReceipt ? `
+                  <div class="ord-detail-receipt-card" style="margin-bottom: 12px;">
+                    ${latestEpUrl
+                      ? `<button type="button" class="ord-detail-receipt-thumb-btn" data-lightbox-url="${escapeHtml(latestEpUrl)}" data-tooltip="Zoom EasyPaisa screenshot" aria-label="Zoom EasyPaisa screenshot"><img src="${escapeHtml(latestEpUrl)}" alt="EasyPaisa screenshot" loading="lazy"></button>`
+                      : `<div class="ord-detail-receipt-missing">${latestEpReceipt.evidence_purged_at ? 'Purged after 5-day retention' : 'No preview'}</div>`}
+                    <div class="ord-detail-receipt-meta">
+                      <div>
+                        <strong>TID:</strong> <code>${escapeHtml(latestEpReceipt.bank_reference || '—')}</code>
+                        ${latestEpReceipt.bank_reference ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-copy-ep-tid" data-tid="${escapeHtml(latestEpReceipt.bank_reference)}" style="margin-left: 6px; padding: 2px 8px; font-size: 0.7rem;">Copy</button>` : ''}
+                      </div>
+                      <div><strong>Sender Name:</strong> ${escapeHtml(latestEpReceipt.sender_name || (latestEpReceipt.evidence_purged_at ? 'Purged (5-day retention)' : '—'))}</div>
+                      <div><strong>Sender Account:</strong> ${escapeHtml(latestEpReceipt.sender_account || (latestEpReceipt.evidence_purged_at ? 'Purged (5-day retention)' : '—'))}</div>
+                      ${latestEpReceipt.sender_note ? `<div><strong>Note:</strong> ${escapeHtml(latestEpReceipt.sender_note)}</div>` : ''}
+                      <div class="ord-detail-muted">Uploaded ${escapeHtml(formatDateTime(latestEpReceipt.uploaded_at))}${latestEpReceipt.evidence_expires_at && !latestEpReceipt.evidence_purged_at ? ` · Retained until ${escapeHtml(formatDateTime(latestEpReceipt.evidence_expires_at))}` : ''}</div>
+                    </div>
+                  </div>
+                ` : '<p class="ord-detail-muted" style="margin-bottom: 12px;">No EasyPaisa screenshot uploaded yet.</p>'}
+                ${!isPaid && !isCancelled && order.payment_status === 'pending' ? `
+                  <div style="display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--admin-border);">
+                    <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; cursor: pointer;">
+                      <input type="checkbox" id="ep-admin-funds-checked">
+                      <span>I verified this exact amount (${escapeHtml(order.total?.formatted || formatPkr(totalMinor))}) &amp; TID in my EasyPaisa app.</span>
+                    </label>
+                    ${order.order_status === 'placed' ? `
+                      <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; cursor: pointer;">
+                        <input type="checkbox" id="ep-admin-confirm-order" checked>
+                        <span>Also confirm order &amp; move stock to Confirmed (ready for dispatch).</span>
+                      </label>
+                    ` : ''}
+                    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                      <button type="button" class="btn btn-primary btn-sm" id="btn-ep-verify-confirm">Verify Payment &amp; Confirm Order</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btn-ep-toggle-reject">Reject Proof…</button>
+                    </div>
+                    <div id="ep-reject-panel" hidden>
+                      <div style="padding: 12px; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; display: flex; flex-direction: column; gap: 8px;">
+                      <label style="font-size: 0.75rem; color: var(--admin-text-secondary);">Reason for customer / audit log
+                        <input type="text" id="ep-reject-reason" class="admin-input" maxlength="300" placeholder="e.g. Screenshot blurry / TID not found in EasyPaisa app" style="width: 100%; margin-top: 4px;">
+                      </label>
+                      <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-ep-request-reupload">Request New Screenshot</button>
+                        <button type="button" class="btn btn-danger btn-sm" id="btn-ep-reject-cancel">Reject &amp; Cancel Order (Release Stock)</button>
+                      </div>
+                      </div>
+                    </div>
+                  </div>
+                ` : ''}
+              </section>
+            ` : ''}
 
             <section class="ord-detail-card">
               <div class="ord-detail-card-head">
@@ -914,6 +993,70 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
         }
       });
     }));
+
+    container.querySelectorAll('.btn-verify-easypaisa-scroll').forEach(b => b.addEventListener('click', () => {
+      container.querySelector('#ep-admin-verify-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }));
+
+    container.querySelector('#btn-copy-ep-tid')?.addEventListener('click', async (e) => {
+      const tid = e.currentTarget.getAttribute('data-tid') || '';
+      if (!tid) return;
+      try {
+        await navigator.clipboard.writeText(tid);
+        actionFeedback = `Copied TID ${tid}.`;
+      } catch {}
+    });
+
+    container.querySelector('#btn-ep-toggle-reject')?.addEventListener('click', () => {
+      const panel = container.querySelector('#ep-reject-panel');
+      if (panel) panel.hidden = !panel.hidden;
+    });
+
+    container.querySelector('#btn-ep-verify-confirm')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const checked = container.querySelector('#ep-admin-funds-checked')?.checked;
+      if (!checked) {
+        showAlert('Confirm you verified the exact amount and TID in your EasyPaisa app first.', 'error');
+        return;
+      }
+      const confirmOrder = Boolean(container.querySelector('#ep-admin-confirm-order')?.checked);
+      btn.disabled = true;
+      try {
+        await verifyOrderPayment(order.id, latestEpReceipt?.id || null, { confirmOrder });
+        actionFeedback = confirmOrder
+          ? 'EasyPaisa payment verified and order confirmed for dispatch.'
+          : 'EasyPaisa payment verified.';
+        await load();
+      } catch (err) {
+        showAlert(err.message || 'Failed to verify EasyPaisa payment', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    const handleEpReject = async (action, btn) => {
+      const reason = container.querySelector('#ep-reject-reason')?.value.trim() || '';
+      if (reason.length < 3) {
+        showAlert('Enter a short reason (at least 3 characters) before rejecting.', 'error');
+        return;
+      }
+      if (action === 'cancel_order' && !confirm('Reject this EasyPaisa payment, cancel the order, and release reserved stock?')) {
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await rejectOrderPayment(order.id, { action, reason, receiptId: latestEpReceipt?.id || null });
+        actionFeedback = action === 'cancel_order'
+          ? 'EasyPaisa order cancelled and stock released.'
+          : 'Requested a new EasyPaisa screenshot from the customer.';
+        await load();
+      } catch (err) {
+        showAlert(err.message || 'Failed to reject EasyPaisa proof', 'error');
+        btn.disabled = false;
+      }
+    };
+
+    container.querySelector('#btn-ep-request-reupload')?.addEventListener('click', (e) => handleEpReject('request_reupload', e.currentTarget));
+    container.querySelector('#btn-ep-reject-cancel')?.addEventListener('click', (e) => handleEpReject('cancel_order', e.currentTarget));
 
     container.querySelectorAll('.btn-dispatch-order').forEach(b => b.addEventListener('click', () => {
       onOpenDispatch(order.id, b, () => load());

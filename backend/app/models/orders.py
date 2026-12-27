@@ -44,7 +44,7 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-ALLOWED_PAYMENT_METHODS = {"cod", "bank_transfer"}
+ALLOWED_PAYMENT_METHODS = {"cod", "bank_transfer", "easypaisa"}
 ALLOWED_PAYMENT_STATUSES = {"pending", "verified", "failed", "refunded"}
 ALLOWED_ORDER_STATUSES = {
     "placed",
@@ -96,7 +96,7 @@ class Order(Base):
         CheckConstraint("discount_amount_minor >= 0", name="ck_orders_discount_nonnegative"),
         CheckConstraint("total_minor >= 0", name="ck_orders_total_nonnegative"),
         CheckConstraint(
-            "payment_method IN ('cod', 'bank_transfer')",
+            "payment_method IN ('cod', 'bank_transfer', 'easypaisa')",
             name="ck_orders_payment_method",
         ),
         CheckConstraint(
@@ -505,6 +505,16 @@ class PaymentReceipt(Base):
     __tablename__ = "payment_receipts"
     __table_args__ = (
         Index("idx_pr_order_id", "order_id"),
+        Index(
+            "idx_pr_bank_reference",
+            "bank_reference",
+            postgresql_where=text("bank_reference IS NOT NULL"),
+        ),
+        Index(
+            "idx_pr_evidence_expires_at",
+            "evidence_expires_at",
+            postgresql_where=text("evidence_purged_at IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -548,9 +558,24 @@ class PaymentReceipt(Base):
         nullable=True,
     )
 
+    # Extended EasyPaisa / transfer proof & 5-day retention fields
+    sender_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    sender_account: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    sender_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    amount_claimed_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    evidence_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    evidence_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("user_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     # Relationships
     order: Mapped[Order] = relationship("Order", back_populates="receipts")
-    verified_by_user = relationship("UserAccount")
+    verified_by_user = relationship("UserAccount", foreign_keys=[verified_by_user_id])
 
     def __repr__(self) -> str:
         return f"<PaymentReceipt id={self.id} order_id={self.order_id} verified={self.verified_at is not None}>"

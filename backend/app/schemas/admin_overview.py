@@ -12,6 +12,7 @@ class OverviewActionQueue(BaseModel):
     confirm_new_orders: int = 0
     ready_to_dispatch: int = 0
     payment_hold_review_due: int = 0
+    pending_easypaisa_count: int = 0
     unremitted_cod_shipments: int = 0
     unremitted_cod_minor: int = 0
     open_returns: int = 0

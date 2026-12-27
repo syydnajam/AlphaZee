@@ -142,7 +142,9 @@ export function createCustomerAccountPage({ onNavigate } = {}) {
   function renderSelectedOrderPanel(order) {
     const shipment = (order.shipments || []).find(s => !s.replacement_return_id) || order.shipments?.[0] || null;
     const isBank = order.payment_method === 'bank_transfer' && order.order_status !== 'cancelled';
+    const isEasypaisa = order.payment_method === 'easypaisa';
     const isDelivered = order.order_status === 'delivered';
+    const latestReceipt = (order.receipts || []).slice().sort((a, b) => new Date(b.uploaded_at) - new Date(a.uploaded_at))[0] || null;
 
     return `
       <div class="cust-order-detail-card">
@@ -189,6 +191,42 @@ export function createCustomerAccountPage({ onNavigate } = {}) {
             </div>
           `).join('')}
         </div>
+
+        ${isEasypaisa ? `
+          <div class="cust-bank-box">
+            <h4>EasyPaisa Payment Verification</h4>
+            ${order.payment_account_number_snapshot ? `
+              <div class="cust-bank-details">
+                <div><strong>Account Title:</strong> ${escapeHtml(order.payment_account_title_snapshot || 'AlphaZee')}</div>
+                <div><strong>EasyPaisa #:</strong> ${escapeHtml(order.payment_account_number_snapshot)}</div>
+              </div>
+            ` : ''}
+            ${order.payment_status === 'verified' ? `
+              <p class="cust-good-text">EasyPaisa Payment Verified ✓ — Your order is confirmed for delivery.</p>
+            ` : order.order_status === 'cancelled' || order.payment_status === 'failed' ? `
+              <p class="cust-error-text" style="color:#B91C1C;font-weight:600;">Payment rejected / order cancelled.${order.payment_review_note ? ` Reason: ${escapeHtml(order.payment_review_note)}` : ''}</p>
+            ` : order.payment_review_status === 'required' || !latestReceipt ? `
+              <p class="cust-muted" style="color:#B45309;font-weight:600;">
+                ${order.payment_review_status === 'required'
+                  ? `Action needed: Please re-upload a clear EasyPaisa payment screenshot.${order.payment_review_note ? ` Note: ${escapeHtml(order.payment_review_note)}` : ''}`
+                  : 'No EasyPaisa proof uploaded yet. Please upload your screenshot and Transaction ID (TID) below.'}
+              </p>
+              <form id="cust-easypaisa-form" class="cust-inline-form" style="display:grid;gap:8px;margin-top:10px;">
+                <input type="text" id="cust-ep-sender-name" placeholder="Sender Full Name" required maxlength="120" class="form-input" />
+                <input type="text" id="cust-ep-sender-account" placeholder="Sender EasyPaisa Account / Mobile Number" required maxlength="120" class="form-input" />
+                <input type="text" id="cust-ep-tid" placeholder="Transaction ID (TID)" required maxlength="100" class="form-input" />
+                <input type="file" id="cust-ep-file" accept="image/png,image/jpeg,image/webp" required class="form-input" />
+                <input type="text" id="cust-ep-note" placeholder="Optional note (e.g. paid from family account)" maxlength="300" class="form-input" />
+                <button type="submit" class="btn btn-primary btn-sm">Submit EasyPaisa Proof</button>
+              </form>
+            ` : `
+              <p class="cust-muted" style="color:#B45309;font-weight:600;">
+                Payment Under Verification — TID <code>${escapeHtml(latestReceipt.bank_reference || 'Submitted')}</code> submitted on ${escapeHtml(fmtDateShort(latestReceipt.uploaded_at))}.
+              </p>
+              <p class="cust-muted">Our team manually verifies EasyPaisa payments within 2–3 hours. Once verified, your order will be confirmed and prepared for delivery.</p>
+            `}
+          </div>
+        ` : ''}
 
         ${isBank ? `
           <div class="cust-bank-box">
@@ -368,6 +406,7 @@ export function createCustomerAccountPage({ onNavigate } = {}) {
               <select name="preferred_payment_method" class="form-input">
                 <option value="">Select default</option>
                 <option value="cod" ${c.preferred_payment_method === 'cod' ? 'selected' : ''}>Cash on Delivery (COD)</option>
+                <option value="easypaisa" ${c.preferred_payment_method === 'easypaisa' ? 'selected' : ''}>EasyPaisa</option>
                 <option value="bank_transfer" ${c.preferred_payment_method === 'bank_transfer' ? 'selected' : ''}>Online Bank Transfer</option>
               </select>
             </div>
@@ -527,6 +566,34 @@ export function createCustomerAccountPage({ onNavigate } = {}) {
         render();
       } catch (err) {
         errorBanner = err?.message || 'Unable to upload payment receipt.';
+        render();
+      }
+    });
+
+    element.querySelector('#cust-easypaisa-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!selectedOrder) return;
+      const file = element.querySelector('#cust-ep-file')?.files?.[0];
+      const senderName = element.querySelector('#cust-ep-sender-name')?.value.trim() || '';
+      const senderAccount = element.querySelector('#cust-ep-sender-account')?.value.trim() || '';
+      const tid = element.querySelector('#cust-ep-tid')?.value.trim() || '';
+      const note = element.querySelector('#cust-ep-note')?.value.trim() || null;
+      if (!file || !senderName || !senderAccount || !tid) {
+        errorBanner = 'Fill in sender name, sender account, Transaction ID (TID), and choose your screenshot.';
+        render();
+        return;
+      }
+      try {
+        selectedOrder = await uploadCustomerOrderReceipt(selectedOrder.order_number, file, tid, {
+          senderName,
+          senderAccount,
+          senderNote: note,
+        });
+        statusBanner = 'EasyPaisa proof submitted. Our team will verify it within 2–3 hours.';
+        errorBanner = '';
+        render();
+      } catch (err) {
+        errorBanner = err?.message || 'Unable to upload EasyPaisa payment proof.';
         render();
       }
     });

@@ -128,6 +128,14 @@ class AdminOrderAccessSummarySchema(BaseModel):
     recent_grants: list[AdminOrderAccessGrantItem] = Field(default_factory=list)
 
 
+class PaymentFraudAlertItem(BaseModel):
+    """Anti-fraud alert when a Transaction ID or screenshot matches another order."""
+
+    kind: Literal["duplicate_tid", "duplicate_screenshot"]
+    message: str
+    matching_order_numbers: list[str] = Field(default_factory=list)
+
+
 class AdminOrderDetailResponse(OrderResponseSchema):
     """Full enriched order detail response for `/orders/:id`."""
 
@@ -137,6 +145,7 @@ class AdminOrderDetailResponse(OrderResponseSchema):
     shipping_rule_snapshot: Optional[dict[str, Any]] = None
     payment_instructions_reference: Optional[str] = None
     payment_review_note: Optional[str] = None
+    payment_fraud_alerts: list[PaymentFraudAlertItem] = Field(default_factory=list)
     total_acquisition_cost_minor: int = 0
     estimated_contribution_minor: int = 0
 
@@ -490,6 +499,12 @@ class PaymentReviewResolutionRequest(BaseModel):
     funds_checked: Literal[True] = Field(description='Owner checked received and pending bank funds')
     resolution: Literal['payment_received', 'release_unpaid']
     note: str = Field(min_length=5, max_length=500)
+
+
+class EasypaisaRejectRequest(BaseModel):
+    action: Literal['request_reupload', 'cancel_order']
+    reason: str = Field(min_length=3, max_length=300)
+    receipt_id: Optional[uuid.UUID] = None
 
 
 class InventoryHoldCustomerOrderItem(BaseModel):

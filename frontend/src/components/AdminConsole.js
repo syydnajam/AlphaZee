@@ -1432,6 +1432,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     const statusList = [
       { id: '', label: 'All', dot: 'ord-dot-all' },
+      { id: 'pending_easypaisa', label: 'Pending EasyPaisa', dot: 'ord-dot-placed' },
       { id: 'placed', label: 'Placed', dot: 'ord-dot-placed' },
       { id: 'confirmed', label: 'Confirmed', dot: 'ord-dot-confirmed' },
       { id: 'hold_review', label: 'Review holds', dot: 'ord-dot-placed' },

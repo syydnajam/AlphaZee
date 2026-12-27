@@ -750,6 +750,41 @@ export function createStoreSettingsComponent() {
           </div>
         </div>
 
+        <!-- EasyPaisa Manual Payments Card -->
+        <div class="set-card" style="margin-top: 20px;">
+          <div class="set-card-head">
+            <h3 class="set-card-title">EasyPaisa Manual Payments</h3>
+            <span class="set-badge ${s.easypaisa_enabled && s.easypaisa_account_number && s.easypaisa_account_title ? 'is-published' : 'is-draft'}">
+              ${s.easypaisa_enabled && s.easypaisa_account_number && s.easypaisa_account_title ? 'Active on Storefront' : 'Inactive'}
+            </span>
+          </div>
+          <div class="set-card-body">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.875rem; cursor: pointer; margin-bottom: 16px;">
+              <input type="checkbox" id="input-easypaisa-enabled" ${s.easypaisa_enabled ? 'checked' : ''} style="accent-color: var(--admin-accent);">
+              <span>Enable EasyPaisa manual verification at Storefront Checkout</span>
+            </label>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 14px;">
+              <div>
+                <label for="input-easypaisa-title" style="display: block; font-size: 0.75rem; color: var(--admin-text-secondary); margin-bottom: 6px;">EasyPaisa Account Title</label>
+                <input type="text" id="input-easypaisa-title" value="${escapeHtml(s.easypaisa_account_title || '')}" maxlength="120" placeholder="e.g. Syed Najam" class="admin-input" style="width: 100%;">
+              </div>
+              <div>
+                <label for="input-easypaisa-number" style="display: block; font-size: 0.75rem; color: var(--admin-text-secondary); margin-bottom: 6px;">EasyPaisa Mobile Number (03XXXXXXXXX)</label>
+                <input type="text" id="input-easypaisa-number" value="${escapeHtml(s.easypaisa_account_number || '')}" maxlength="32" placeholder="03001234567" class="admin-input" style="width: 100%; font-variant-numeric: tabular-nums;">
+              </div>
+              <div>
+                <label for="input-easypaisa-eta" style="display: block; font-size: 0.75rem; color: var(--admin-text-secondary); margin-bottom: 6px;">Verification Window (ETA)</label>
+                <input type="text" id="input-easypaisa-eta" value="${escapeHtml(s.easypaisa_verification_eta || '2–3 hours')}" maxlength="64" placeholder="2–3 hours" class="admin-input" style="width: 100%;">
+              </div>
+            </div>
+            <div>
+              <label for="input-easypaisa-instructions" style="display: block; font-size: 0.75rem; color: var(--admin-text-secondary); margin-bottom: 6px;">Customer Instructions (Optional)</label>
+              <textarea id="input-easypaisa-instructions" rows="2" maxlength="1000" placeholder="Optional guidance shown at checkout..." class="admin-input" style="width: 100%;">${escapeHtml(s.easypaisa_instructions || '')}</textarea>
+              <p class="set-card-desc">Screenshots &amp; sender details are retained for 5 days for verification and then purged automatically.</p>
+            </div>
+          </div>
+        </div>
+
         <!-- Action Bar (Rule 2) -->
         <div class="set-action-bar">
           <span style="font-size: 0.75rem; color: var(--admin-text-muted);">Configures authoritative logistics and inventory thresholds across the store.</span>
@@ -1849,6 +1884,11 @@ export function createStoreSettingsComponent() {
             low_stock_threshold: parseInt(container.querySelector('#input-low-stock-threshold').value, 10),
             stock_staleness_threshold_days: parseInt(container.querySelector('#input-staleness-threshold').value, 10),
             cart_hold_ttl_minutes: Math.min(30, Math.max(5, parseInt(container.querySelector('#input-cart-hold-ttl-minutes')?.value, 10) || 15)),
+            easypaisa_enabled: Boolean(container.querySelector('#input-easypaisa-enabled')?.checked),
+            easypaisa_account_title: container.querySelector('#input-easypaisa-title')?.value.trim() || null,
+            easypaisa_account_number: container.querySelector('#input-easypaisa-number')?.value.trim() || null,
+            easypaisa_verification_eta: container.querySelector('#input-easypaisa-eta')?.value.trim() || '2–3 hours',
+            easypaisa_instructions: container.querySelector('#input-easypaisa-instructions')?.value.trim() || null,
           };
           payload.expected_version = currentSettings.version;
           const res = await updateAdminStoreSettings(payload);

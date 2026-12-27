@@ -685,10 +685,13 @@ export async function uploadReceipt(orderNumber, receiptData) {
   });
 }
 
-export function uploadReceiptFile(orderNumber, file, bankReference) {
+export function uploadReceiptFile(orderNumber, file, bankReference, { senderName = null, senderAccount = null, senderNote = null } = {}) {
   const body = new FormData();
   body.append('file', file);
   if (bankReference) body.append('bank_reference', bankReference);
+  if (senderName) body.append('sender_name', senderName);
+  if (senderAccount) body.append('sender_account', senderAccount);
+  if (senderNote) body.append('sender_note', senderNote);
   return request(`/orders/${encodeURIComponent(orderNumber)}/receipt-file`, { method: 'POST', body });
 }
 
@@ -801,11 +804,12 @@ export async function adjustAdminInventory(payload) {
  * @param {number} [params.pageSize=20]
  * @returns {Promise<{ orders: Array, total: number, page: number, page_size: number }>}
  */
-export async function fetchAdminOrders({ status = null, page = 1, pageSize = 20, orderId = null, search = '', startDate = null, endDate = null, attention = null } = {}) {
+export async function fetchAdminOrders({ status = null, paymentMethod = null, page = 1, pageSize = 20, orderId = null, search = '', startDate = null, endDate = null, attention = null } = {}) {
   const query = new URLSearchParams();
   if (orderId) query.set('order_id', orderId);
   if (search.trim()) query.set('q', search.trim());
   if (status && status !== 'all') query.set('order_status', status);
+  if (paymentMethod && paymentMethod !== 'all') query.set('payment_method', paymentMethod);
   if (startDate) query.set('start_date', startDate);
   if (endDate) query.set('end_date', endDate);
   if (attention) query.set('attention', attention);
@@ -891,10 +895,20 @@ export async function updateAdminCustomerAddress(customerId, addressId, payload)
  * @param {string|null} [receiptId]
  * @returns {Promise<Object>} Updated order details
  */
-export async function verifyOrderPayment(orderId, receiptId = null) {
-  const query = receiptId ? `?receipt_id=${encodeURIComponent(receiptId)}` : '';
+export async function verifyOrderPayment(orderId, receiptId = null, { confirmOrder = false } = {}) {
+  const params = new URLSearchParams();
+  if (receiptId) params.set('receipt_id', receiptId);
+  if (confirmOrder) params.set('confirm_order', 'true');
+  const query = params.toString() ? `?${params.toString()}` : '';
   return request(`/admin/orders/${encodeURIComponent(orderId)}/verify-payment${query}`, {
     method: 'POST',
+  });
+}
+
+export async function rejectOrderPayment(orderId, { action, reason, receiptId = null }) {
+  return request(`/admin/orders/${encodeURIComponent(orderId)}/reject-payment`, {
+    method: 'POST',
+    body: JSON.stringify({ action, reason, receipt_id: receiptId }),
   });
 }
 
@@ -1966,10 +1980,13 @@ export async function fetchCustomerOrderDetail(orderNumber) {
   return request(`/customer/orders/${encodeURIComponent(orderNumber)}`, { cache: 'no-store' });
 }
 
-export async function uploadCustomerOrderReceipt(orderNumber, file, bankReference = null) {
+export async function uploadCustomerOrderReceipt(orderNumber, file, bankReference = null, { senderName = null, senderAccount = null, senderNote = null } = {}) {
   const formData = new FormData();
   formData.append('file', file);
   if (bankReference) formData.append('bank_reference', bankReference);
+  if (senderName) formData.append('sender_name', senderName);
+  if (senderAccount) formData.append('sender_account', senderAccount);
+  if (senderNote) formData.append('sender_note', senderNote);
   return request(`/customer/orders/${encodeURIComponent(orderNumber)}/receipts`, {
     method: 'POST',
     body: formData,

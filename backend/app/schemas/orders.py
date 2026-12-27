@@ -45,7 +45,7 @@ class OrderCreateRequest(BaseModel):
     shipping_city: str = Field(min_length=2, max_length=60, description="Destination city")
     shipping_province: str = Field(min_length=2, max_length=60, description="Province/Region")
     shipping_postal_code: Optional[str] = Field(default=None, max_length=12, description="Postal code")
-    payment_method: str = Field(description="Payment method: 'cod' or 'bank_transfer'")
+    payment_method: str = Field(description="Payment method: 'cod', 'bank_transfer', or 'easypaisa'")
     coupon_code: Optional[str] = Field(default=None, max_length=50, description="Promotional voucher code")
     utm_source: Optional[str] = Field(default=None, max_length=100, description="Marketing source")
     utm_medium: Optional[str] = Field(default=None, max_length=100, description="Marketing medium")
@@ -99,15 +99,23 @@ class OrderLineResponseSchema(BaseModel):
 
 
 class PaymentReceiptResponseSchema(BaseModel):
-    """Payment proof uploaded for bank transfer orders."""
+    """Payment proof uploaded for bank transfer or EasyPaisa orders."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     receipt_image_url: str
     bank_reference: Optional[str] = None
+    sender_name: Optional[str] = None
+    sender_account: Optional[str] = None
+    sender_note: Optional[str] = None
+    amount_claimed_minor: Optional[int] = None
     uploaded_at: datetime
     verified_at: Optional[datetime] = None
+    evidence_expires_at: Optional[datetime] = None
+    evidence_purged_at: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
+    rejected_at: Optional[datetime] = None
 
 
 class BankInstructionsSchema(BaseModel):
@@ -232,6 +240,9 @@ class OrderResponseSchema(BaseModel):
     payment_review_status: str = 'none'
     payment_review_started_at: Optional[datetime] = None
     payment_reviewed_at: Optional[datetime] = None
+    payment_review_note: Optional[str] = None
+    payment_account_title_snapshot: Optional[str] = None
+    payment_account_number_snapshot: Optional[str] = None
     supplier_confirmed_at: Optional[datetime] = None
     supplier_notes: Optional[str] = None
     placed_at: datetime

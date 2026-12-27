@@ -268,10 +268,22 @@ def build_overview_dashboard(
     unremitted_cod_count = len(unremitted_cod_rows)
     unremitted_cod_minor = sum(sh.settlement_outstanding_minor for sh in unremitted_cod_rows)
 
+    pending_easypaisa_count = int(
+        db.scalar(
+            select(func.count(Order.id)).where(
+                Order.payment_method == "easypaisa",
+                Order.payment_status == "pending",
+                Order.order_status.not_in(("cancelled", "delivered", "rto")),
+            )
+        )
+        or 0
+    )
+
     action_queue = OverviewActionQueue(
         confirm_new_orders=confirm_new,
         ready_to_dispatch=ready_dispatch,
         payment_hold_review_due=holds_due_count,
+        pending_easypaisa_count=pending_easypaisa_count,
         unremitted_cod_shipments=unremitted_cod_count,
         unremitted_cod_minor=unremitted_cod_minor,
         open_returns=open_returns_count,

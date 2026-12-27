@@ -201,6 +201,15 @@ class StoreSettings(Base):
     stock_staleness_threshold_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
     cart_hold_ttl_minutes: Mapped[int] = mapped_column(Integer, default=15, server_default='15', nullable=False)
 
+    # Manual EasyPaisa Payment Settings
+    easypaisa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false', nullable=False)
+    easypaisa_account_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    easypaisa_account_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    easypaisa_verification_eta: Mapped[str] = mapped_column(
+        String(64), default='2–3 hours', server_default='2–3 hours', nullable=False
+    )
+    easypaisa_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # Versioning & Audit
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)

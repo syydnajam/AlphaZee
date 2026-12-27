@@ -344,18 +344,30 @@ async def upload_my_order_receipt(
     order_number: str,
     file: UploadFile = File(...),
     bank_reference: str | None = Form(default=None, max_length=100),
+    sender_name: str | None = Form(default=None, max_length=120),
+    sender_account: str | None = Form(default=None, max_length=120),
+    sender_note: str | None = Form(default=None, max_length=300),
     principal: CustomerPrincipal = Depends(require_customer_session),
     db: Session = Depends(get_db),
 ) -> OrderResponseSchema:
     order = _get_owned_order_or_404(db, principal.customer.id, order_number)
-    if order.payment_method != "bank_transfer":
+    if order.payment_method not in ("bank_transfer", "easypaisa"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Receipt upload is only applicable for Bank Transfer orders.",
+            detail="Receipt upload is only applicable for Bank Transfer or EasyPaisa orders.",
         )
     content, content_type = validate_payment_evidence(file.file)
     try:
-        store_payment_evidence(db, order, content, content_type, bank_reference)
+        store_payment_evidence(
+            db,
+            order,
+            content,
+            content_type,
+            bank_reference,
+            sender_name=sender_name,
+            sender_account=sender_account,
+            sender_note=sender_note,
+        )
         db.commit()
     except ValueError as err:
         db.rollback()

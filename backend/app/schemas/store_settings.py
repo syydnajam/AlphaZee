@@ -52,6 +52,11 @@ class PublicStoreSettingsResponse(BaseModel):
     shipping_rules_configured: bool
     free_shipping_threshold_minor: int | None
     cart_hold_ttl_minutes: int = 15
+    easypaisa_enabled: bool = False
+    easypaisa_account_title: str | None = None
+    easypaisa_account_number: str | None = None
+    easypaisa_verification_eta: str = '2–3 hours'
+    easypaisa_instructions: str | None = None
 
 
 class AdminStoreSettingsResponse(BaseModel):
@@ -109,7 +114,11 @@ class AdminStoreSettingsResponse(BaseModel):
     cart_hold_ttl_minutes: int = 15
     low_stock_threshold: int
     stock_staleness_threshold_days: int
-    cart_hold_ttl_minutes: int = 15
+    easypaisa_enabled: bool = False
+    easypaisa_account_title: str | None = None
+    easypaisa_account_number: str | None = None
+    easypaisa_verification_eta: str = '2–3 hours'
+    easypaisa_instructions: str | None = None
     version: int
     updated_at: datetime
     updated_by_user_id: uuid.UUID | None
@@ -171,6 +180,11 @@ class UpdateStoreSettingsRequest(BaseModel):
     low_stock_threshold: int | None = Field(default=None, ge=0)
     stock_staleness_threshold_days: int | None = Field(default=None, ge=1)
     cart_hold_ttl_minutes: int | None = Field(default=None, ge=5, le=30)
+    easypaisa_enabled: bool | None = None
+    easypaisa_account_title: str | None = Field(default=None, max_length=120)
+    easypaisa_account_number: str | None = Field(default=None, max_length=32)
+    easypaisa_verification_eta: str | None = Field(default=None, max_length=64)
+    easypaisa_instructions: str | None = Field(default=None, max_length=1000)
     change_reason: str | None = Field(default=None, max_length=255)
 
     @field_validator('accent_color')

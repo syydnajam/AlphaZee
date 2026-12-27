@@ -77,7 +77,7 @@ def get_financial_summary(db: Session) -> dict:
     valid_order = Order.order_status != "cancelled"
     delivered = Order.order_status == "delivered"
     bank_verified = and_(
-        Order.payment_method == "bank_transfer",
+        Order.payment_method.in_(["bank_transfer", "easypaisa"]),
         or_(
             Order.payment_verified_at.is_not(None),
             Order.payment_status.in_(["verified", "refunded"]),
@@ -463,7 +463,7 @@ def get_period_financial_report(
     # 6. Cash Reconciliation
     # Inflow
     bank_pmt_filter = [
-        Order.payment_method == "bank_transfer",
+        Order.payment_method.in_(["bank_transfer", "easypaisa"]),
         or_(
             Order.payment_verified_at.is_not(None),
             Order.payment_status.in_(["verified", "refunded"]),

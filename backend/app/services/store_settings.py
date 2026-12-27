@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models.store_settings import StoreSettings, StoreSettingsAuditLog, OwnerPreference
 from app.models.media import MediaAsset
+from app.models.orders import normalize_pakistan_phone
 from app.services import cache
 from app.schemas.store_settings import (
     AdminStoreSettingsResponse,
@@ -97,6 +98,22 @@ DEFAULT_REASSURANCE_ITEMS = [
         "icon": "message-circle",
     },
 ]
+
+
+def is_easypaisa_configured(settings_obj: StoreSettings) -> bool:
+    if not getattr(settings_obj, 'easypaisa_enabled', False):
+        return False
+    title = (getattr(settings_obj, 'easypaisa_account_title', None) or '').strip()
+    number = (getattr(settings_obj, 'easypaisa_account_number', None) or '').strip()
+    if not title or not number:
+        return False
+    if any(marker in title.upper() for marker in ('PENDING', 'PLACEHOLDER', 'SAMPLE', 'TEST_ACCOUNT')):
+        return False
+    try:
+        normalize_pakistan_phone(number)
+    except ValueError:
+        return False
+    return True
 
 
 def _resolve_logo_url(logo_media_id: str | None, db: Session) -> str | None:
@@ -186,6 +203,7 @@ def get_public_store_settings_with_version(db: Session) -> tuple[PublicStoreSett
 
     settings = get_or_create_store_settings(db)
     logo_url = _resolve_logo_url(settings.logo_media_id, db)
+    ep_active = is_easypaisa_configured(settings)
     payload = PublicStoreSettingsResponse(
         brand_name=settings.brand_name,
         tagline=settings.tagline,
@@ -227,6 +245,11 @@ def get_public_store_settings_with_version(db: Session) -> tuple[PublicStoreSett
         shipping_rules_configured=settings.shipping_rules_configured,
         free_shipping_threshold_minor=settings.free_shipping_threshold_minor,
         cart_hold_ttl_minutes=settings.cart_hold_ttl_minutes,
+        easypaisa_enabled=ep_active,
+        easypaisa_account_title=settings.easypaisa_account_title.strip() if ep_active and settings.easypaisa_account_title else None,
+        easypaisa_account_number=normalize_pakistan_phone(settings.easypaisa_account_number) if ep_active and settings.easypaisa_account_number else None,
+        easypaisa_verification_eta=settings.easypaisa_verification_eta or '2–3 hours',
+        easypaisa_instructions=settings.easypaisa_instructions if ep_active else None,
     )
     logo_state = 'ready' if logo_url is not None else None
     stamp = (
@@ -316,6 +339,11 @@ def get_admin_store_settings(db: Session) -> AdminStoreSettingsResponse:
         low_stock_threshold=settings.low_stock_threshold,
         stock_staleness_threshold_days=settings.stock_staleness_threshold_days,
         cart_hold_ttl_minutes=settings.cart_hold_ttl_minutes,
+        easypaisa_enabled=bool(settings.easypaisa_enabled),
+        easypaisa_account_title=settings.easypaisa_account_title,
+        easypaisa_account_number=settings.easypaisa_account_number,
+        easypaisa_verification_eta=settings.easypaisa_verification_eta or '2–3 hours',
+        easypaisa_instructions=settings.easypaisa_instructions,
         version=settings.version,
         updated_at=settings.updated_at,
         updated_by_user_id=settings.updated_by_user_id,
@@ -351,6 +379,30 @@ def update_store_settings(
         asset = db.get(MediaAsset, req_dict['logo_media_id'])
         if asset is None or asset.state != 'ready':
             raise ValueError(f"Media asset '{req_dict['logo_media_id']}' not found or not ready")
+
+    # Normalize and validate EasyPaisa settings
+    if 'easypaisa_account_number' in req_dict:
+        raw_ep_num = (req_dict['easypaisa_account_number'] or '').strip()
+        if raw_ep_num:
+            req_dict['easypaisa_account_number'] = normalize_pakistan_phone(raw_ep_num)
+        else:
+            req_dict['easypaisa_account_number'] = None
+    if 'easypaisa_account_title' in req_dict and req_dict['easypaisa_account_title'] is not None:
+        req_dict['easypaisa_account_title'] = req_dict['easypaisa_account_title'].strip() or None
+    if 'easypaisa_verification_eta' in req_dict:
+        req_dict['easypaisa_verification_eta'] = (req_dict['easypaisa_verification_eta'] or '').strip() or '2–3 hours'
+    if 'easypaisa_instructions' in req_dict and req_dict['easypaisa_instructions'] is not None:
+        req_dict['easypaisa_instructions'] = req_dict['easypaisa_instructions'].strip() or None
+
+    next_ep_enabled = req_dict.get('easypaisa_enabled', settings.easypaisa_enabled)
+    next_ep_title = req_dict.get('easypaisa_account_title', settings.easypaisa_account_title)
+    next_ep_num = req_dict.get('easypaisa_account_number', settings.easypaisa_account_number)
+    if next_ep_enabled:
+        if not next_ep_title or any(m in next_ep_title.upper() for m in ('PENDING', 'PLACEHOLDER', 'SAMPLE', 'TEST_ACCOUNT')):
+            raise ValueError('Enter a valid EasyPaisa account title before enabling EasyPaisa.')
+        if not next_ep_num:
+            raise ValueError('Enter a valid 11-digit EasyPaisa mobile number (03XXXXXXXXX) before enabling EasyPaisa.')
+        normalize_pakistan_phone(next_ep_num)
 
     changed_fields: dict[str, Any] = {}
     for key, value in req_dict.items():

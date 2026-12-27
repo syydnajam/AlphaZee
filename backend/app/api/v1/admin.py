@@ -52,6 +52,7 @@ from app.schemas.admin import (
     AdminOrderListResponse,
     AdminOverviewMetricsResponse,
     CodRemittanceRequest,
+    EasypaisaRejectRequest,
     InventoryAdjustRequest,
     InventoryHistoricalMappingItem,
     InventoryHoldCustomerOrderItem,
@@ -768,7 +769,8 @@ def adjust_inventory_endpoint(
     summary="List all customer orders with status filtering and pagination",
 )
 def list_admin_orders(
-    order_status: Optional[str] = Query(None, description="Filter by status: placed, confirmed, delivered, cancelled"),
+    order_status: Optional[str] = Query(None, description="Filter by status: placed, confirmed, delivered, cancelled, pending_easypaisa"),
+    payment_method: Optional[str] = Query(None, description="Filter by payment method: cod, bank_transfer, easypaisa"),
     order_id: Optional[uuid.UUID] = Query(None),
     q: Optional[str] = Query(None, max_length=100),
     start_date: Optional[date] = Query(None, description="Filter placed_at >= start_date (Asia/Karachi)"),
@@ -805,10 +807,18 @@ def list_admin_orders(
             base_stmt = base_stmt.where(Order.placed_at < e_dt)
     if isinstance(attention, str) and attention.strip().lower() == 'review_due':
         base_stmt = base_stmt.where(*holds_due)
+    if isinstance(payment_method, str) and payment_method.strip():
+        base_stmt = base_stmt.where(Order.payment_method == payment_method.strip().lower())
     if order_status:
         selection = order_status.strip().lower()
         if selection == 'hold_review':
             base_stmt = base_stmt.where(*holds_due)
+        elif selection == 'pending_easypaisa':
+            base_stmt = base_stmt.where(
+                Order.payment_method == 'easypaisa',
+                Order.payment_status == 'pending',
+                Order.order_status.not_in(('cancelled', 'delivered', 'rto')),
+            )
         else:
             base_stmt = base_stmt.where(Order.order_status == selection)
 
@@ -1103,6 +1113,54 @@ def get_order_detail(
         ],
     )
 
+    from app.schemas.admin import PaymentFraudAlertItem
+
+    fraud_alerts: list[PaymentFraudAlertItem] = []
+    if order.receipts:
+        tids = sorted({r.bank_reference.strip().lower() for r in order.receipts if r.bank_reference and r.bank_reference.strip()})
+        if tids:
+            dup_tid_orders = db.scalars(
+                select(Order.order_number)
+                .join(PaymentReceipt, PaymentReceipt.order_id == Order.id)
+                .where(
+                    Order.id != order.id,
+                    PaymentReceipt.bank_reference.is_not(None),
+                    func.lower(func.trim(PaymentReceipt.bank_reference)).in_(tids),
+                )
+                .distinct()
+                .order_by(Order.order_number.asc())
+            ).all()
+            if dup_tid_orders:
+                fraud_alerts.append(
+                    PaymentFraudAlertItem(
+                        kind="duplicate_tid",
+                        message=f"Duplicate Transaction ID (TID) also submitted on order(s): {', '.join(dup_tid_orders)}.",
+                        matching_order_numbers=list(dup_tid_orders),
+                    )
+                )
+        digests = sorted({
+            r.receipt_image_url.rsplit("/payment-evidence/", 1)[-1]
+            for r in order.receipts
+            if "/payment-evidence/" in (r.receipt_image_url or "")
+        })
+        if digests:
+            dup_img_clauses = [PaymentReceipt.receipt_image_url.like(f"%/payment-evidence/{d}") for d in digests]
+            dup_img_orders = db.scalars(
+                select(Order.order_number)
+                .join(PaymentReceipt, PaymentReceipt.order_id == Order.id)
+                .where(Order.id != order.id, or_(*dup_img_clauses))
+                .distinct()
+                .order_by(Order.order_number.asc())
+            ).all()
+            if dup_img_orders:
+                fraud_alerts.append(
+                    PaymentFraudAlertItem(
+                        kind="duplicate_screenshot",
+                        message=f"Identical payment screenshot image was also uploaded on order(s): {', '.join(dup_img_orders)}.",
+                        matching_order_numbers=list(dup_img_orders),
+                    )
+                )
+
     base_data = base.model_dump()
     base_data["lines"] = enriched_lines
     return AdminOrderDetailResponse(
@@ -1111,7 +1169,7 @@ def get_order_detail(
         access_summary=access_summary,
         shipping_rule_snapshot=order.shipping_rule_snapshot,
         payment_instructions_reference=order.payment_instructions_reference,
-        payment_review_note=order.payment_review_note,
+        payment_fraud_alerts=fraud_alerts,
         total_acquisition_cost_minor=total_acquisition_cost_minor,
         estimated_contribution_minor=estimated_contribution_minor,
     )
@@ -1120,11 +1178,12 @@ def get_order_detail(
 @router.post(
     "/orders/{order_id}/verify-payment",
     response_model=OrderResponseSchema,
-    summary="Owner verifies received bank transfer payment funds",
+    summary="Owner verifies received bank transfer or EasyPaisa payment funds",
 )
 def verify_payment_endpoint(
     order_id: uuid.UUID,
     receipt_id: Optional[uuid.UUID] = Query(None),
+    confirm_order: bool = Query(False),
     db: Session = Depends(get_db),
     principal: OwnerPrincipal = Depends(require_owner_session),
 ) -> OrderResponseSchema:
@@ -1134,9 +1193,47 @@ def verify_payment_endpoint(
             order_id=order_id,
             verified_by_user_id=principal.owner.user_id,
             receipt_id=receipt_id,
+            confirm_order=confirm_order,
         )
         db.commit()
         db.refresh(order)
+    except ValueError as err:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(err),
+        ) from err
+
+    return _order_to_response(order)
+
+
+@router.post(
+    "/orders/{order_id}/reject-payment",
+    response_model=OrderResponseSchema,
+    summary="Owner rejects EasyPaisa payment proof (request re-upload or cancel order)",
+)
+def reject_payment_endpoint(
+    order_id: uuid.UUID,
+    payload: EasypaisaRejectRequest,
+    db: Session = Depends(get_db),
+    principal: OwnerPrincipal = Depends(require_owner_session),
+) -> OrderResponseSchema:
+    from app.services.orders import reject_easypaisa_payment
+    try:
+        order = reject_easypaisa_payment(
+            db,
+            order_id=order_id,
+            actor_user_id=principal.owner.user_id,
+            action=payload.action,
+            reason=payload.reason,
+            receipt_id=payload.receipt_id,
+        )
+        variant_ids = [line.variant_id for line in order.lines if line.variant_id is not None]
+        db.commit()
+        db.refresh(order)
+        if payload.action == 'cancel_order' and variant_ids:
+            from app.services.stock_events import publish_stock_update
+            publish_stock_update(variant_ids, db)
     except ValueError as err:
         db.rollback()
         raise HTTPException(

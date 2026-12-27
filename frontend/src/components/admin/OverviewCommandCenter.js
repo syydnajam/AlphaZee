@@ -393,6 +393,12 @@ export function mountOverviewCommandCenter(
         action: () => teleport('orders?attention=review_due'),
       },
       {
+        label: 'Pending EasyPaisa',
+        count: aq.pending_easypaisa_count ?? 0,
+        tone: (aq.pending_easypaisa_count ?? 0) > 0 ? 'warn' : 'ok',
+        action: () => teleport('orders?status=pending_easypaisa'),
+      },
+      {
         label: `Unremitted COD (${formatPkr(aq.unremitted_cod_minor)})`,
         count: aq.unremitted_cod_shipments,
         tone: aq.unremitted_cod_shipments > 0 ? 'warn' : 'ok',

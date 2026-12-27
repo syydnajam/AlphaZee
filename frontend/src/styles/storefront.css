@@ -1813,3 +1813,92 @@ html[data-storefront-theme="light"] .storefront .hold-timer-expired {
     max-width: 240px;
   }
 }
+
+/* EasyPaisa Checkout Box */
+.easypaisa-checkout-box {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  border-radius: var(--radius-md);
+  background: rgba(16, 185, 129, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.easypaisa-payto-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+}
+.easypaisa-payto-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.easypaisa-badge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.14);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.easypaisa-eta-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #92400E;
+  background: #FEF3C7;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.easypaisa-payto-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.easypaisa-field-lbl {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  margin-bottom: 2px;
+}
+.easypaisa-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.easypaisa-amount-highlight {
+  color: #047857;
+  font-size: 1rem;
+}
+.easypaisa-instructions-copy {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.easypaisa-preview-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.easypaisa-preview-img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+}
+.easypaisa-retry-box {
+  padding: 12px 14px;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  color: #92400E;
+}

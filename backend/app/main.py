@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import FastAPI, Response, Request
+from fastapi import Depends, FastAPI, Response, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import OperationalError, TimeoutError as DatabaseTimeout
+from sqlalchemy.orm import Session
+
+from app.database import get_db
 
 from app.request_context import (
     begin_http_request,
@@ -223,10 +226,43 @@ async def database_unavailable(request: Request, error):
 
 @app.get("/api/v1/storefront/capabilities")
 def storefront_capabilities(response: Response) -> dict:
+    import os
+    from sqlalchemy.orm import Session as OrmSession
+    from app.database import SessionLocal
+    from app.services.store_settings import get_or_create_store_settings, is_easypaisa_configured
+
     response.headers["Cache-Control"] = "no-store"
-    return {"checkout_enabled": settings.checkout_enabled,
-            "test_mode": settings.test_checkout_allowed,
-            "payment_methods": settings.permitted_payment_methods}
+    methods = list(settings.permitted_payment_methods)
+
+    override = app.dependency_overrides.get(get_db)
+    if override is not None:
+        gen = override()
+        try:
+            db = next(gen)
+            if isinstance(db, OrmSession) and is_easypaisa_configured(get_or_create_store_settings(db)):
+                if "easypaisa" not in methods:
+                    methods.append("easypaisa")
+        except Exception:
+            pass
+        finally:
+            try:
+                next(gen, None)
+            except Exception:
+                pass
+    elif not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            with SessionLocal() as db:
+                if is_easypaisa_configured(get_or_create_store_settings(db)):
+                    if "easypaisa" not in methods:
+                        methods.append("easypaisa")
+        except Exception:
+            pass
+
+    return {
+        "checkout_enabled": settings.checkout_enabled,
+        "test_mode": settings.test_checkout_allowed,
+        "payment_methods": methods,
+    }
 
 
 

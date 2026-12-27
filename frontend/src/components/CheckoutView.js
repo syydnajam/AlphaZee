@@ -187,6 +187,77 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
                     <div class="payment-method-desc">Official Meezan Bank account details sent after supplier confirmation. 4-hour window applies.</div>
                   </div>
                 </label>
+                <label id="label-method-easypaisa" class="payment-method-card" style="display: none;" hidden>
+                  <input type="radio" name="payment_method" value="easypaisa" class="payment-method-radio" />
+                  <div class="payment-method-content">
+                    <div class="payment-method-name">EasyPaisa (Manual Verification)</div>
+                    <div class="payment-method-desc">Send exact order total via EasyPaisa app and upload your screenshot &amp; TID. Verified within <span id="ep-desc-eta">2–3 hours</span>.</div>
+                  </div>
+                </label>
+              </div>
+
+              <!-- EasyPaisa Payment Details & Proof Upload Box -->
+              <div id="easypaisa-payment-box" class="easypaisa-checkout-box" hidden>
+                <div class="easypaisa-payto-card">
+                  <div class="easypaisa-payto-head">
+                    <span class="easypaisa-badge">EasyPaisa Account</span>
+                    <span class="easypaisa-eta-pill" id="ep-eta-pill">Verified in 2–3 hours</span>
+                  </div>
+                  <div class="easypaisa-payto-grid">
+                    <div>
+                      <span class="easypaisa-field-lbl">Account Title</span>
+                      <strong id="ep-account-title">—</strong>
+                    </div>
+                    <div>
+                      <span class="easypaisa-field-lbl">EasyPaisa Number</span>
+                      <div class="easypaisa-copy-row">
+                        <strong id="ep-account-number" class="price-tabular">—</strong>
+                        <button type="button" id="btn-copy-ep-number" class="btn btn-secondary btn-sm">Copy</button>
+                      </div>
+                    </div>
+                    <div>
+                      <span class="easypaisa-field-lbl">Exact Amount to Send</span>
+                      <strong id="ep-exact-amount" class="price-tabular easypaisa-amount-highlight">PKR 0</strong>
+                    </div>
+                  </div>
+                  <p id="ep-instructions-copy" class="easypaisa-instructions-copy">
+                    Transfer the exact order total above in your EasyPaisa app first, then fill in your sender details, Transaction ID (TID), and upload the payment screenshot below. Screenshots are securely retained for 5 days for verification.
+                  </p>
+                </div>
+
+                <div class="easypaisa-proof-fields">
+                  <div class="checkout-form-grid">
+                    <div class="form-group">
+                      <label for="input-ep-sender-name" class="form-label">Sender Full Name <span class="form-required">*</span></label>
+                      <input type="text" id="input-ep-sender-name" maxlength="120" placeholder="e.g. Ali Hassan" class="form-input" />
+                      <div id="error-ep-sender-name" class="form-error" style="display: none;"></div>
+                    </div>
+                    <div class="form-group">
+                      <label for="input-ep-sender-account" class="form-label">Sender EasyPaisa Account / Number <span class="form-required">*</span></label>
+                      <input type="text" id="input-ep-sender-account" maxlength="120" placeholder="e.g. 0300-1234567 or Account Name" class="form-input" />
+                      <div id="error-ep-sender-account" class="form-error" style="display: none;"></div>
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label for="input-ep-tid" class="form-label">Transaction ID (TID) <span class="form-required">*</span></label>
+                    <input type="text" id="input-ep-tid" maxlength="100" placeholder="e.g. 12345678901" class="form-input" />
+                    <div id="error-ep-tid" class="form-error" style="display: none;"></div>
+                  </div>
+                  <div class="form-group">
+                    <label for="input-ep-screenshot" class="form-label">Payment Screenshot <span class="form-required">*</span> <span class="form-label-optional">(PNG, JPEG, or WebP, max 8 MiB)</span></label>
+                    <input type="file" id="input-ep-screenshot" accept="image/png,image/jpeg,image/webp" class="form-input" />
+                    <div id="error-ep-screenshot" class="form-error" style="display: none;"></div>
+                    <div id="ep-screenshot-preview-wrap" class="easypaisa-preview-wrap" hidden>
+                      <img id="ep-screenshot-preview" alt="EasyPaisa payment screenshot preview" class="easypaisa-preview-img" />
+                      <button type="button" id="btn-clear-ep-screenshot" class="btn btn-secondary btn-sm">Remove</button>
+                    </div>
+                  </div>
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label for="input-ep-note" class="form-label">Note for Verification <span class="form-label-optional">(Optional)</span></label>
+                    <input type="text" id="input-ep-note" maxlength="300" placeholder="e.g. Paid from family account" class="form-input" />
+                  </div>
+                </div>
+                <div id="ep-retry-upload-box" class="easypaisa-retry-box" hidden></div>
               </div>
             </section>
           </div>
@@ -279,21 +350,72 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
   const form = modal.querySelector('#checkout-form');
   const radCod = modal.querySelector('input[value="cod"]');
   const radBank = modal.querySelector('input[value="bank_transfer"]');
+  const radEasypaisa = modal.querySelector('input[value="easypaisa"]');
   const labelCod = modal.querySelector('#label-method-cod');
   const labelBank = modal.querySelector('#label-method-bank');
+  const labelEasypaisa = modal.querySelector('#label-method-easypaisa');
+  const epPaymentBox = modal.querySelector('#easypaisa-payment-box');
+  const epSenderNameInput = modal.querySelector('#input-ep-sender-name');
+  const epSenderAccountInput = modal.querySelector('#input-ep-sender-account');
+  const epTidInput = modal.querySelector('#input-ep-tid');
+  const epScreenshotInput = modal.querySelector('#input-ep-screenshot');
+  const epNoteInput = modal.querySelector('#input-ep-note');
+  const epPreviewWrap = modal.querySelector('#ep-screenshot-preview-wrap');
+  const epPreviewImg = modal.querySelector('#ep-screenshot-preview');
+  const epRetryBox = modal.querySelector('#ep-retry-upload-box');
+  let epPreviewObjectUrl = null;
+  let pendingUploadOrder = null;
 
   function updateRadioStyle() {
-    if (radCod.checked) {
-      labelCod.classList.add('is-selected');
-      labelBank.classList.remove('is-selected');
-    } else {
-      labelBank.classList.add('is-selected');
-      labelCod.classList.remove('is-selected');
+    labelCod?.classList.toggle('is-selected', Boolean(radCod?.checked));
+    labelBank?.classList.toggle('is-selected', Boolean(radBank?.checked));
+    labelEasypaisa?.classList.toggle('is-selected', Boolean(radEasypaisa?.checked));
+    if (epPaymentBox) {
+      epPaymentBox.hidden = !(radEasypaisa?.checked && !radEasypaisa?.disabled);
     }
   }
 
   radCod.addEventListener('change', updateRadioStyle);
   radBank.addEventListener('change', updateRadioStyle);
+  radEasypaisa?.addEventListener('change', updateRadioStyle);
+
+  modal.querySelector('#btn-copy-ep-number')?.addEventListener('click', async () => {
+    const num = modal.querySelector('#ep-account-number')?.textContent?.trim();
+    if (!num || num === '—') return;
+    try {
+      await navigator.clipboard.writeText(num);
+      const btn = modal.querySelector('#btn-copy-ep-number');
+      if (btn) {
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1800);
+      }
+    } catch {}
+  });
+
+  epScreenshotInput?.addEventListener('change', () => {
+    clearFieldError(epScreenshotInput, '#error-ep-screenshot');
+    if (epPreviewObjectUrl) {
+      URL.revokeObjectURL(epPreviewObjectUrl);
+      epPreviewObjectUrl = null;
+    }
+    const file = epScreenshotInput.files?.[0];
+    if (!file) {
+      if (epPreviewWrap) epPreviewWrap.hidden = true;
+      return;
+    }
+    epPreviewObjectUrl = URL.createObjectURL(file);
+    if (epPreviewImg) epPreviewImg.src = epPreviewObjectUrl;
+    if (epPreviewWrap) epPreviewWrap.hidden = false;
+  });
+
+  modal.querySelector('#btn-clear-ep-screenshot')?.addEventListener('click', () => {
+    if (epScreenshotInput) epScreenshotInput.value = '';
+    if (epPreviewObjectUrl) {
+      URL.revokeObjectURL(epPreviewObjectUrl);
+      epPreviewObjectUrl = null;
+    }
+    if (epPreviewWrap) epPreviewWrap.hidden = true;
+  });
 
   // Field validation helpers
   function clearFieldError(input, errorId) {
@@ -306,7 +428,7 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
     }
   }
 
-  ['#input-customer-name', '#input-customer-phone', '#input-customer-email', '#input-customer-password', '#input-shipping-address-1', '#input-shipping-city', '#input-shipping-province'].forEach(selector => {
+  ['#input-customer-name', '#input-customer-phone', '#input-customer-email', '#input-customer-password', '#input-shipping-address-1', '#input-shipping-city', '#input-shipping-province', '#input-ep-sender-name', '#input-ep-sender-account', '#input-ep-tid'].forEach(selector => {
     const el = modal.querySelector(selector);
     el?.addEventListener('input', () => {
       const errSelector = selector.replace('#input-', '#error-');
@@ -460,6 +582,9 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
       if (c.preferred_payment_method === 'bank_transfer' && !radBank.disabled) {
         radBank.checked = true;
         updateRadioStyle();
+      } else if (c.preferred_payment_method === 'easypaisa' && radEasypaisa && !radEasypaisa.disabled) {
+        radEasypaisa.checked = true;
+        updateRadioStyle();
       }
     }
 
@@ -607,13 +732,34 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
     }
     const availability = capabilities.getState();
     const bankAvailable = availability.paymentMethods?.includes('bank_transfer') === true;
+    const easypaisaAvailable = availability.paymentMethods?.includes('easypaisa') === true;
     labelBank.hidden = !bankAvailable;
     labelBank.style.display = bankAvailable ? 'flex' : 'none';
     radBank.disabled = !bankAvailable;
-    if (!bankAvailable && radBank.checked) {
+    if (labelEasypaisa && radEasypaisa) {
+      labelEasypaisa.hidden = !easypaisaAvailable;
+      labelEasypaisa.style.display = easypaisaAvailable ? 'flex' : 'none';
+      radEasypaisa.disabled = !easypaisaAvailable;
+    }
+    if ((!bankAvailable && radBank.checked) || (!easypaisaAvailable && radEasypaisa?.checked)) {
       radCod.checked = true;
       updateRadioStyle();
     }
+    const storeCfg = getCachedStoreSettings();
+    if (storeCfg && easypaisaAvailable) {
+      const titleEl = modal.querySelector('#ep-account-title');
+      const numEl = modal.querySelector('#ep-account-number');
+      const etaEl = modal.querySelector('#ep-eta-pill');
+      const descEtaEl = modal.querySelector('#ep-desc-eta');
+      const instrEl = modal.querySelector('#ep-instructions-copy');
+      const etaText = storeCfg.easypaisa_verification_eta || '2–3 hours';
+      if (titleEl) titleEl.textContent = storeCfg.easypaisa_account_title || 'AlphaZee';
+      if (numEl) numEl.textContent = storeCfg.easypaisa_account_number || '—';
+      if (etaEl) etaEl.textContent = `Verified in ${etaText}`;
+      if (descEtaEl) descEtaEl.textContent = etaText;
+      if (instrEl && storeCfg.easypaisa_instructions) instrEl.textContent = storeCfg.easypaisa_instructions;
+    }
+    updateRadioStyle();
     const capabilityMessage = modal.querySelector('#checkout-capability-message');
     if (capabilityMessage) capabilityMessage.textContent = availability.checkoutEnabled
       ? (availability.testMode ? 'SAMPLE / TEST checkout. No real orders.' : 'Review your delivery details and confirm the order total.') : CHECKOUT_UNAVAILABLE;
@@ -640,7 +786,10 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
           ? 'Select city to calculate'
           : (estFee === 0 ? 'Complimentary' : formatPkr(estFee));
       }
-      totalEl.textContent = formatPkr(Math.max(0, rawSubtotalMinor - totals.discountMinor + (estFee ?? 0)));
+      const computedTotalFormatted = formatPkr(Math.max(0, rawSubtotalMinor - totals.discountMinor + (estFee ?? 0)));
+      totalEl.textContent = computedTotalFormatted;
+      const epAmountEl = modal.querySelector('#ep-exact-amount');
+      if (epAmountEl) epAmountEl.textContent = computedTotalFormatted;
     }
 
     if (discountRow && discountAmountEl) {
@@ -889,6 +1038,39 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
       clearFieldError(provinceInput, '#error-shipping-province');
     }
 
+    // Validate EasyPaisa fields if EasyPaisa is selected
+    const epSenderName = (epSenderNameInput?.value || '').trim();
+    const epSenderAccount = (epSenderAccountInput?.value || '').trim();
+    const epTid = (epTidInput?.value || '').trim();
+    const epNote = (epNoteInput?.value || '').trim() || null;
+    const epFile = epScreenshotInput?.files?.[0] || null;
+    if (paymentMethod === 'easypaisa') {
+      if (!epSenderName || epSenderName.length < 2) {
+        if (epSenderNameInput) setFieldError(epSenderNameInput, '#error-ep-sender-name', 'Enter the full name of the EasyPaisa sender.');
+      } else if (epSenderNameInput) {
+        clearFieldError(epSenderNameInput, '#error-ep-sender-name');
+      }
+      if (!epSenderAccount || epSenderAccount.length < 3) {
+        if (epSenderAccountInput) setFieldError(epSenderAccountInput, '#error-ep-sender-account', 'Enter the sender EasyPaisa account name or number.');
+      } else if (epSenderAccountInput) {
+        clearFieldError(epSenderAccountInput, '#error-ep-sender-account');
+      }
+      if (!epTid || epTid.length < 4) {
+        if (epTidInput) setFieldError(epTidInput, '#error-ep-tid', 'Enter your EasyPaisa Transaction ID (TID).');
+      } else if (epTidInput) {
+        clearFieldError(epTidInput, '#error-ep-tid');
+      }
+      if (!epFile) {
+        if (epScreenshotInput) setFieldError(epScreenshotInput, '#error-ep-screenshot', 'Upload your EasyPaisa payment screenshot.');
+      } else if (!['image/png', 'image/jpeg', 'image/webp'].includes(epFile.type)) {
+        if (epScreenshotInput) setFieldError(epScreenshotInput, '#error-ep-screenshot', 'Screenshot must be a PNG, JPEG, or WebP image.');
+      } else if (epFile.size > 8 * 1024 * 1024) {
+        if (epScreenshotInput) setFieldError(epScreenshotInput, '#error-ep-screenshot', 'Screenshot must be 8 MiB or smaller.');
+      } else if (epScreenshotInput) {
+        clearFieldError(epScreenshotInput, '#error-ep-screenshot');
+      }
+    }
+
     if (hasValidationError) {
       if (submitErrorEl) {
         submitErrorEl.textContent = 'Please fix the highlighted field above.';
@@ -942,6 +1124,8 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
       modal.querySelector('#checkout-shipping-label').textContent = formatPkr(quote.shipping_fee_minor);
       modal.querySelector('#checkout-total').textContent = formatPkr(quote.total_minor);
       modal.querySelector('#checkout-subtotal').textContent = formatPkr(quote.subtotal_minor);
+      const epAmountEl = modal.querySelector('#ep-exact-amount');
+      if (epAmountEl) epAmountEl.textContent = formatPkr(quote.total_minor);
       if (confirmedQuote !== signature) {
         confirmedQuote = signature;
         const msg = `Order total: ${formatPkr(quote.total_minor)}, including delivery ${formatPkr(quote.shipping_fee_minor)}. Review and confirm to place your order.`;
@@ -954,7 +1138,28 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
         return;
       }
       orderPayload.expected_total_minor = quote.total_minor;
-      const order = await submitOrder(orderPayload);
+      const order = pendingUploadOrder || await submitOrder(orderPayload);
+      if (paymentMethod === 'easypaisa') {
+        placeBtn.textContent = 'Uploading Payment Proof...';
+        try {
+          await uploadReceiptFile(order.order_number, epFile, epTid, {
+            senderName: epSenderName,
+            senderAccount: epSenderAccount,
+            senderNote: epNote,
+          });
+          pendingUploadOrder = null;
+          if (epRetryBox) epRetryBox.hidden = true;
+        } catch (uploadErr) {
+          pendingUploadOrder = order;
+          placeBtn.disabled = false;
+          placeBtn.textContent = 'Retry Screenshot Upload';
+          if (epRetryBox) {
+            epRetryBox.hidden = false;
+            epRetryBox.innerHTML = `<strong>Order #${escapeHtml(order.order_number)} placed!</strong> Your payment screenshot could not be uploaded (${escapeHtml(uploadErr?.message || 'network error')}). Tap "Retry Screenshot Upload" below to finish.`;
+          }
+          return;
+        }
+      }
       // Clear shopping cart on confirmed order placement
       cart.clear();
       appliedCoupon = null;

@@ -130,12 +130,22 @@ def place_order(db: Session, order_data: CreateOrderDTO) -> Order:
     if not order_data.items:
         raise ValueError("Order must contain at least one item.")
 
-    if order_data.payment_method not in settings.permitted_payment_methods:
-        raise ValueError(
-            'Bank transfer is unavailable until valid bank account details are configured.'
-            if order_data.payment_method == 'bank_transfer' else
-            f"Invalid payment method {order_data.payment_method!r}."
-        )
+    if order_data.payment_method == 'easypaisa':
+        from app.services.store_settings import get_or_create_store_settings, is_easypaisa_configured
+        ep_settings = get_or_create_store_settings(db)
+        if not is_easypaisa_configured(ep_settings):
+            raise ValueError('EasyPaisa payment is currently unavailable. Choose another payment method.')
+        ep_account_title = ep_settings.easypaisa_account_title.strip()
+        ep_account_number = normalize_pakistan_phone(ep_settings.easypaisa_account_number)
+    else:
+        ep_account_title = None
+        ep_account_number = None
+        if order_data.payment_method not in settings.permitted_payment_methods:
+            raise ValueError(
+                'Bank transfer is unavailable until valid bank account details are configured.'
+                if order_data.payment_method == 'bank_transfer' else
+                f"Invalid payment method {order_data.payment_method!r}."
+            )
 
     clean_phone = normalize_pakistan_phone(order_data.customer_phone)
 
@@ -342,7 +352,10 @@ def place_order(db: Session, order_data: CreateOrderDTO) -> Order:
         order_status="placed",
         placed_at=placed_at,
         unconfirmed_hold_expires_at=(placed_at + timedelta(hours=settings.order_hold_review_hours)
-                                    if order_data.payment_method == 'bank_transfer' else None),
+                                    if order_data.payment_method in ('bank_transfer', 'easypaisa') else None),
+        payment_bank_name_snapshot='EasyPaisa' if order_data.payment_method == 'easypaisa' else None,
+        payment_account_title_snapshot=ep_account_title,
+        payment_account_number_snapshot=ep_account_number,
         subtotal_minor=subtotal_minor,
         discount_amount_minor=discount_amount_minor,
         coupon_code_snapshot=applied_coupon_code,
@@ -410,12 +423,19 @@ def upload_payment_receipt(
     order_id: uuid.UUID,
     receipt_image_url: str,
     bank_reference: str | None = None,
+    sender_name: str | None = None,
+    sender_account: str | None = None,
+    sender_note: str | None = None,
     max_receipts: int | None = None,
 ) -> PaymentReceipt:
-    """Record an uploaded bank payment receipt screenshot for an order."""
+    """Record an uploaded bank transfer or EasyPaisa payment receipt screenshot for an order."""
     order = _locked_order(db, order_id)
     clean_url = receipt_image_url.strip()
     clean_reference = (bank_reference or '').strip() or None
+    clean_sender_name = (sender_name or '').strip() or None
+    clean_sender_account = (sender_account or '').strip() or None
+    clean_sender_note = (sender_note or '').strip() or None
+
     existing = db.scalars(select(PaymentReceipt).where(
         PaymentReceipt.order_id == order.id,
         PaymentReceipt.receipt_image_url == clean_url,
@@ -426,18 +446,34 @@ def upload_payment_receipt(
     if max_receipts and db.scalar(select(PaymentReceipt.id).where(PaymentReceipt.order_id == order.id)
                                  .order_by(PaymentReceipt.id).offset(max_receipts - 1).limit(1)) is not None:
         raise ValueError('This order has reached its payment proof limit. Contact AlphaZee to add more evidence.')
-    if (order.payment_method != 'bank_transfer' or order.payment_status != 'pending'
-            or order.payment_instructions_sent_at is None
-            or order.order_status in ('cancelled', 'delivered', 'rto')):
+    if order.payment_method not in ('bank_transfer', 'easypaisa') or order.payment_status != 'pending' or order.order_status in ('cancelled', 'delivered', 'rto'):
+        raise ValueError('Payment proof can only be submitted for an active pending prepaid order.')
+    if order.payment_method == 'bank_transfer' and order.payment_instructions_sent_at is None:
         raise ValueError('Payment proof can be submitted only after bank instructions are sent for an active order.')
-    if order.payment_deadline_at and order.payment_deadline_at < _utcnow() and order.payment_review_status == 'none':
+    if order.payment_method == 'easypaisa':
+        if not clean_reference or len(clean_reference) < 4:
+            raise ValueError('Enter your EasyPaisa Transaction ID (TID) to submit payment proof.')
+        if not clean_sender_name or len(clean_sender_name) < 2:
+            raise ValueError('Enter the sender full name used for the EasyPaisa transfer.')
+        if not clean_sender_account or len(clean_sender_account) < 3:
+            raise ValueError('Enter the sender EasyPaisa account name or mobile number.')
+        if order.payment_review_status == 'required':
+            order.payment_review_status = 'none'
+            order.payment_review_note = None
+    elif order.payment_deadline_at and order.payment_deadline_at < _utcnow() and order.payment_review_status == 'none':
         order.payment_review_status = 'required'
         order.payment_review_started_at = _utcnow()
 
+    now = _utcnow()
     receipt = PaymentReceipt(
         order_id=order.id,
         receipt_image_url=clean_url,
         bank_reference=clean_reference,
+        sender_name=clean_sender_name,
+        sender_account=clean_sender_account,
+        sender_note=clean_sender_note,
+        amount_claimed_minor=order.total_minor,
+        evidence_expires_at=now + timedelta(days=5),
     )
     db.add(receipt)
     db.flush()
@@ -451,18 +487,23 @@ def verify_bank_payment(
     verified_by_user_id: uuid.UUID,
     receipt_id: uuid.UUID | None = None,
     allow_review: bool = False,
+    confirm_order: bool = False,
 ) -> Order:
     """
-    Owner confirms cleared funds in AlphaZee's bank account.
-    Marks payment as verified only. Does NOT mark supplier confirmed or advance reservations.
+    Owner confirms cleared funds in AlphaZee's bank or EasyPaisa account.
+    Marks payment as verified; optionally advances a placed order to confirmed in the same transaction.
     """
     order = _locked_order(db, order_id)
-    if order.payment_method != 'bank_transfer' or order.order_status in ('cancelled', 'delivered', 'rto'):
-        raise ValueError('Bank payment can only be verified for an active bank transfer order.')
-    if not allow_review and (order.payment_review_status == 'required' or
-                             (order.payment_deadline_at and order.payment_deadline_at <= _utcnow())):
+    if order.payment_method not in ('bank_transfer', 'easypaisa') or order.order_status in ('cancelled', 'delivered', 'rto'):
+        raise ValueError('Payment can only be verified for an active bank transfer or EasyPaisa order.')
+    if order.payment_method == 'bank_transfer' and not allow_review and (
+        order.payment_review_status == 'required' or
+        (order.payment_deadline_at and order.payment_deadline_at <= _utcnow())
+    ):
         raise ValueError('Resolve the expired payment review before verifying funds.')
     if order.payment_status == 'verified':
+        if confirm_order and order.order_status == 'placed':
+            confirm_supplier_acceptance(db, order_id=order.id)
         return order
     if order.payment_status != 'pending':
         raise ValueError(f'Cannot verify payment in status {order.payment_status!r}.')
@@ -474,11 +515,78 @@ def verify_bank_payment(
             raise ValueError('Receipt does not belong to this order.')
         receipt.verified_at = now
         receipt.verified_by_user_id = verified_by_user_id
+    elif order.payment_method == 'easypaisa' and order.receipts:
+        latest = sorted(order.receipts, key=lambda r: r.uploaded_at, reverse=True)[0]
+        latest.verified_at = now
+        latest.verified_by_user_id = verified_by_user_id
 
     order.payment_status = 'verified'
     order.payment_verified_at = now
     order.payment_verified_by_user_id = verified_by_user_id
+    if order.payment_method == 'easypaisa':
+        order.payment_review_status = 'resolved_paid'
+        order.payment_reviewed_at = now
+        order.payment_reviewed_by_user_id = verified_by_user_id
 
+    db.flush()
+    if confirm_order and order.order_status == 'placed':
+        confirm_supplier_acceptance(db, order_id=order.id)
+    return order
+
+
+def reject_easypaisa_payment(
+    db: Session,
+    *,
+    order_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    action: str,
+    reason: str,
+    receipt_id: uuid.UUID | None = None,
+) -> Order:
+    """Reject an EasyPaisa payment proof: either request re-upload or cancel the order and release stock."""
+    if action not in {'request_reupload', 'cancel_order'}:
+        raise ValueError("Choose 'request_reupload' or 'cancel_order'.")
+    clean_reason = (reason or '').strip()
+    if len(clean_reason) < 3:
+        raise ValueError('Provide a short reason (at least 3 characters) for rejecting the payment proof.')
+
+    order = _locked_order(db, order_id)
+    if order.payment_method != 'easypaisa':
+        raise ValueError('Payment proof rejection is only applicable to EasyPaisa orders.')
+    if order.order_status in ('cancelled', 'delivered', 'rto'):
+        raise ValueError(f"Cannot reject payment proof for order in '{order.order_status}' status.")
+    if order.payment_status != 'pending':
+        raise ValueError(f"Cannot reject payment in status '{order.payment_status}'.")
+
+    now = _utcnow()
+    target_receipt = None
+    if receipt_id:
+        target_receipt = db.get(PaymentReceipt, receipt_id)
+        if target_receipt is None or target_receipt.order_id != order.id:
+            raise ValueError('Receipt does not belong to this order.')
+    elif order.receipts:
+        unrejected = [r for r in order.receipts if r.rejected_at is None]
+        pool = unrejected or list(order.receipts)
+        target_receipt = sorted(pool, key=lambda r: r.uploaded_at, reverse=True)[0]
+
+    if target_receipt is not None:
+        target_receipt.rejected_at = now
+        target_receipt.rejected_by_user_id = actor_user_id
+        target_receipt.rejection_reason = clean_reason[:300]
+
+    order.payment_reviewed_at = now
+    order.payment_reviewed_by_user_id = actor_user_id
+    order.payment_review_note = clean_reason[:500]
+
+    if action == 'request_reupload':
+        order.payment_review_status = 'required'
+        order.payment_review_started_at = order.payment_review_started_at or now
+        db.flush()
+        return order
+
+    order.payment_status = 'failed'
+    order.payment_review_status = 'released_unpaid'
+    cancel_order(db, order_id=order.id, reason=clean_reason, review_release=True)
     db.flush()
     return order
 
@@ -724,6 +832,11 @@ def cancel_order(
             raise OrderNotCancellableError('Bank orders with possible payment require an explicit funds review before releasing stock.')
         if review_release and order.payment_review_status != 'required':
             raise OrderNotCancellableError('Review release requires a pending payment review.')
+    elif order.payment_method == 'easypaisa':
+        if order.payment_status == 'verified':
+            raise OrderNotCancellableError('Verified EasyPaisa payments require the refund workflow before stock release.')
+        if bool(order.receipts) and order.payment_status == 'pending' and not review_release:
+            raise OrderNotCancellableError('EasyPaisa orders with submitted payment proof must be rejected via payment review before releasing stock.')
 
     if order.order_status == "dispatched":
         raise OrderNotCancellableError(

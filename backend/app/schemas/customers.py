@@ -245,7 +245,7 @@ class AdminCustomerUpdateRequest(BaseModel):
     alternate_phone: str | None = Field(default=None, max_length=50)
     risk_flag: Literal["normal", "vip", "watchlist"] | None = None
     cod_blocked: bool | None = None
-    preferred_payment_method: Literal["cod", "bank_transfer"] | None = None
+    preferred_payment_method: Literal["cod", "bank_transfer", "easypaisa"] | None = None
     preferred_channel: Literal["whatsapp", "call", "email", "sms"] | None = None
     preferred_size: str | None = Field(default=None, max_length=32)
     marketing_opt_in: bool | None = None

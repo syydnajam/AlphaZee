@@ -19,6 +19,7 @@ from app.services import media as media_service
 from app.services.media_worker import run_media_worker_loop, wake_media_worker
 from app.services.order_access import prune_order_access
 from app.services.orders import mark_expired_bank_orders_for_review, release_expired_unconfirmed_hold
+from app.services.payment_evidence import purge_expired_payment_evidence
 from app.services.report_exports import run_order_export_once
 from app.services.stock_events import publish_stock_update
 
@@ -35,6 +36,7 @@ def run_maintenance_batch():
         prune_order_access(db, now)
         prune_checkout_abandonments(db)
         mark_expired_bank_orders_for_review(db, limit=100)
+        purge_expired_payment_evidence(db, now=now)
     # Release one order per transaction so checkout never waits on balances
     # from earlier orders in the batch.
     for _ in range(20):

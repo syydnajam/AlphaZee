@@ -117,7 +117,7 @@ class CustomerProfileUpdateRequest(BaseModel):
     phone: Optional[str] = Field(default=None, min_length=7, max_length=50)
     alternate_phone: Optional[str] = Field(default=None, max_length=50)
     preferred_size: Optional[str] = Field(default=None, max_length=32)
-    preferred_payment_method: Optional[Literal["cod", "bank_transfer"]] = None
+    preferred_payment_method: Optional[Literal["cod", "bank_transfer", "easypaisa"]] = None
     marketing_opt_in: Optional[bool] = None
 
 

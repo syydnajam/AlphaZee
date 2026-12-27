@@ -69,9 +69,10 @@ def create_shipment(
     if not order:
         raise ShipmentError(f"Order {order_id} not found.")
 
-    if order.payment_method == "bank_transfer" and order.payment_status != "verified":
+    if order.payment_method in ("bank_transfer", "easypaisa") and order.payment_status != "verified":
+        label = "EasyPaisa" if order.payment_method == "easypaisa" else "Bank Transfer"
         raise OrderNotDispatchableError(
-            f"Cannot dispatch Bank Transfer order {order.order_number}: payment status is '{order.payment_status}', must be 'verified'."
+            f"Cannot dispatch {label} order {order.order_number}: payment status is '{order.payment_status}', must be 'verified'."
         )
 
     if order.payment_method == 'bank_transfer' and order.payment_review_status == 'required':
@@ -194,8 +195,8 @@ def update_shipment_status(
 
     now = _utcnow()
     if clean_status == "delivered":
-        if shipment.replacement_return_id is None and order.payment_method == 'bank_transfer' and order.payment_status != 'verified':
-            raise ShipmentError('Bank funds must be verified before delivery.')
+        if shipment.replacement_return_id is None and order.payment_method in ('bank_transfer', 'easypaisa') and order.payment_status != 'verified':
+            raise ShipmentError('Prepaid payment funds must be verified before delivery.')
         if any(a.reservation.stage != 'dispatched' for a in allocations):
             raise ShipmentError('Delivery requires every allocated reservation to be dispatched.')
         for allocation in allocations:

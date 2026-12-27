@@ -206,8 +206,16 @@ def _order_to_response(order: Order, *, newly_created: bool = False, include_lin
             id=rec.id,
             receipt_image_url=rec.receipt_image_url,
             bank_reference=rec.bank_reference,
+            sender_name=getattr(rec, 'sender_name', None),
+            sender_account=getattr(rec, 'sender_account', None),
+            sender_note=getattr(rec, 'sender_note', None),
+            amount_claimed_minor=getattr(rec, 'amount_claimed_minor', None),
             uploaded_at=rec.uploaded_at,
             verified_at=rec.verified_at,
+            evidence_expires_at=getattr(rec, 'evidence_expires_at', None),
+            evidence_purged_at=getattr(rec, 'evidence_purged_at', None),
+            rejection_reason=getattr(rec, 'rejection_reason', None),
+            rejected_at=getattr(rec, 'rejected_at', None),
         )
         for rec in order.receipts
     ]
@@ -268,6 +276,9 @@ def _order_to_response(order: Order, *, newly_created: bool = False, include_lin
         payment_review_status=order.payment_review_status,
         payment_review_started_at=order.payment_review_started_at,
         payment_reviewed_at=order.payment_reviewed_at,
+        payment_review_note=order.payment_review_note,
+        payment_account_title_snapshot=order.payment_account_title_snapshot,
+        payment_account_number_snapshot=order.payment_account_number_snapshot,
         supplier_confirmed_at=order.supplier_confirmed_at,
         supplier_notes=order.supplier_notes,
         placed_at=order.placed_at,
@@ -535,6 +546,9 @@ def upload_order_receipt(
                  'schema': {'type': 'object', 'required': ['file'], 'properties': {
                      'file': {'type': 'string', 'format': 'binary'},
                      'bank_reference': {'type': 'string', 'maxLength': 100},
+                     'sender_name': {'type': 'string', 'maxLength': 120},
+                     'sender_account': {'type': 'string', 'maxLength': 120},
+                     'sender_note': {'type': 'string', 'maxLength': 300},
                  }},
              }}}})
 async def upload_order_receipt_file(order_number: str, request: Request,
@@ -546,13 +560,22 @@ async def upload_order_receipt_file(order_number: str, request: Request,
 
     order_id = await run_in_threadpool(begin)
 
-    def save(file, bank_reference):
+    def save(file, bank_reference, sender_name, sender_account, sender_note):
         content, content_type = validate_payment_evidence(file.file)
         # Revocation takes the same order lock. Recheck access after acquiring it.
         db.scalar(select(Order.id).where(Order.id == order_id).with_for_update())
         order = require_order_access(db, request, order_id=order_id)
         try:
-            store_payment_evidence(db, order, content, content_type, bank_reference)
+            store_payment_evidence(
+                db,
+                order,
+                content,
+                content_type,
+                bank_reference,
+                sender_name=sender_name,
+                sender_account=sender_account,
+                sender_note=sender_note,
+            )
             db.commit()
         except ValueError as error:
             db.rollback()
@@ -560,14 +583,23 @@ async def upload_order_receipt_file(order_number: str, request: Request,
         db.refresh(order)
         return _order_to_response(order)
 
-    async with request.form(max_files=1, max_fields=1, max_part_size=1024) as form:
+    async with request.form(max_files=1, max_fields=4, max_part_size=1024) as form:
         file = form.get('file')
         bank_reference = form.get('bank_reference')
+        sender_name = form.get('sender_name')
+        sender_account = form.get('sender_account')
+        sender_note = form.get('sender_note')
         if not isinstance(file, UploadFile):
             raise HTTPException(422, 'Choose one payment proof file.')
         if bank_reference is not None and (not isinstance(bank_reference, str) or len(bank_reference) > 100):
-            raise HTTPException(422, 'The bank reference can contain at most 100 characters.')
-        return await run_in_threadpool(save, file, bank_reference)
+            raise HTTPException(422, 'The transaction ID can contain at most 100 characters.')
+        if sender_name is not None and (not isinstance(sender_name, str) or len(sender_name) > 120):
+            raise HTTPException(422, 'Sender name can contain at most 120 characters.')
+        if sender_account is not None and (not isinstance(sender_account, str) or len(sender_account) > 120):
+            raise HTTPException(422, 'Sender account can contain at most 120 characters.')
+        if sender_note is not None and (not isinstance(sender_note, str) or len(sender_note) > 300):
+            raise HTTPException(422, 'Sender note can contain at most 300 characters.')
+        return await run_in_threadpool(save, file, bank_reference, sender_name, sender_account, sender_note)
 
 
 @router.get('/{order_number}/payment-evidence/{digest}')

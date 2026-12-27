@@ -2,8 +2,8 @@
 from app.services.catalog_errors import CatalogError
 
 MAX_EVIDENCE_BYTES = 8 * 1024 * 1024
-FORMATS = {'JPEG': 'image/jpeg', 'PNG': 'image/png'}
-INVALID_PROOF = 'Choose a valid, single-image PNG or JPEG payment proof.'
+FORMATS = {'JPEG': 'image/jpeg', 'PNG': 'image/png', 'WEBP': 'image/webp'}
+INVALID_PROOF = 'Choose a valid, single-image PNG, JPEG, or WebP payment proof.'
 
 
 def validate_receipt_native(source):
