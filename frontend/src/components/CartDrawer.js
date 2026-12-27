@@ -98,14 +98,7 @@ export function createCartDrawer(onCheckout, onExplore) {
         close();
         if (onExplore) {
           onExplore();
-        } else if (state.holdError) {
-        alertBox.style.display = 'block';
-        alertBox.textContent = state.holdError;
-        checkoutBtn.disabled = false;
-        checkoutBtn.textContent = 'Proceed to Checkout';
-        checkoutBtn.classList.add('btn-primary');
-        checkoutBtn.classList.remove('btn-secondary');
-      } else {
+        } else {
           document.getElementById('featured')?.scrollIntoView({ behavior: 'smooth' });
         }
       });

@@ -436,6 +436,23 @@ class CartStore {
     this.notify();
 
     try {
+      // Fetch active cart holds upfront so items held by THIS session stay available
+      // even when global catalog available == 0 because of this shopper's own hold.
+      let holdsByVariant = new Map();
+      if (typeof window !== 'undefined' && /^https?:/i.test(window.location?.protocol || '')) {
+        try {
+          const holdsRes = await fetchCartHolds();
+          const holdsList = Array.isArray(holdsRes?.holds)
+            ? holdsRes.holds
+            : (Array.isArray(holdsRes) ? holdsRes : null);
+          if (holdsList) {
+            holdsByVariant = new Map(holdsList.map(h => [String(h.variant_id), h]));
+          }
+        } catch {
+          // Non-fatal if holds endpoint is unavailable or mocked out
+        }
+      }
+
       // Items with neither stable identity nor a legacy slug cannot be verified.
       for (const item of this.items) {
         if (!item.product_id && (!item.slug || typeof item.slug !== 'string' || !item.slug.trim())) {
@@ -487,7 +504,14 @@ class CartStore {
                 if (hasValidPrice) {
                   item.price_minor = liveMinor;
                 }
-                const isAvailable = hasValidPrice && liveVariant.availability === 'available' && liveVariant.is_active !== false;
+                const holdMatch = holdsByVariant.get(String(item.variant_id));
+                const hasActiveHold = Boolean(
+                  holdMatch &&
+                  typeof holdMatch.expires_at === 'string' &&
+                  Date.parse(holdMatch.expires_at) > Date.now() &&
+                  Number(holdMatch.quantity || 0) >= Number(item.quantity || 1)
+                );
+                const isAvailable = hasValidPrice && liveVariant.is_active !== false && (liveVariant.availability === 'available' || hasActiveHold);
                 item.is_available = isAvailable;
                 item.availability = isAvailable ? 'available' : (!hasValidPrice ? 'unavailable' : (liveVariant.availability || 'unavailable'));
               } else {
@@ -522,27 +546,15 @@ class CartStore {
         if (!checked.has(item)) { item.is_available = false; item.availability = 'unverified'; }
       }
 
-      // Sync active cart holds from backend in browser environments
-      if (typeof window !== 'undefined' && /^https?:/i.test(window.location?.protocol || '')) {
-        try {
-          const holdsRes = await fetchCartHolds();
-          const holdsList = Array.isArray(holdsRes?.holds)
-            ? holdsRes.holds
-            : (Array.isArray(holdsRes) ? holdsRes : null);
-          if (holdsList) {
-            const holdsByVariant = new Map(holdsList.map(h => [String(h.variant_id), h]));
-            for (const item of this.items) {
-              const match = holdsByVariant.get(String(item.variant_id));
-              if (match && typeof match.expires_at === 'string') {
-                item.hold_expires_at = match.expires_at;
-                item.hold_expired = Date.parse(match.expires_at) <= Date.now();
-              } else if (item.hold_expires_at) {
-                item.hold_expired = true;
-              }
-            }
+      if (holdsByVariant.size > 0 || this.items.some(i => i.hold_expires_at)) {
+        for (const item of this.items) {
+          const match = holdsByVariant.get(String(item.variant_id));
+          if (match && typeof match.expires_at === 'string') {
+            item.hold_expires_at = match.expires_at;
+            item.hold_expired = Date.parse(match.expires_at) <= Date.now();
+          } else if (item.hold_expires_at) {
+            item.hold_expired = true;
           }
-        } catch {
-          // Non-fatal if holds endpoint is unavailable or mocked out
         }
       }
 
