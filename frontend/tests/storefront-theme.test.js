@@ -34,6 +34,7 @@ test('index.html pre-paint script defaults to light with #F3EFE6 and includes AZ
   assert.match(html, /<meta\s+name="theme-color"\s+content="#F3EFE6"\s*\/>/);
   assert.match(html, /alphazee_theme_v2/);
   assert.match(html, /dataset\.storefrontTheme\s*=.*'light'/);
-  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"\s*\/>/);
-  assert.match(html, /<link\s+rel="icon"\s+type="image\/png"\s+href="\/logo\/Modern black AZ monogram-1\.png"\s*\/>/);
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/az-favicon\.svg\?v=2"\s*\/>/);
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/png"\s+sizes="32x32"\s+href="\/az-favicon-32\.png\?v=2"\s*\/>/);
+  assert.match(html, /<link\s+rel="shortcut icon"\s+href="\/favicon\.ico\?v=2"\s*\/>/);
 });
