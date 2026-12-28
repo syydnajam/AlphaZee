@@ -305,26 +305,17 @@ export function createProductPage({ onAddedToCart, onBuyNow, onNavigate }) {
                   <span class="option-group-title">Color</span>
                   <span class="option-group-value" id="selected-color-name">${escapeHtml(selectedColor || '')}</span>
                 </div>
-                <div class="option-chips swatch-tiles" role="radiogroup" aria-label="Select color">
-                  ${colors.map(col => {
-                    const variantForColor = variants.find(v => v.color === col && (!selectedSize || v.size === selectedSize)) || variants.find(v => v.color === col);
-                    const variantMedia = variantForColor ? (product.media || []).find(m => m.variant_id === variantForColor.id && m.kind === 'image') : null;
-                    const swatchThumb = variantMedia?.url ? sanitizeMediaUrl(toVariantUrl(variantMedia.url, 'thumb'), '') : '';
-                    const swatchHex = resolveColorSwatch(col);
-                    return `
+                <div class="option-chips" role="radiogroup" aria-label="Select color">
+                  ${colors.map(col => `
                     <button type="button" 
-                      class="option-chip color-swatch-tile ${selectedColor === col ? 'is-selected' : ''}" 
+                      class="option-chip ${selectedColor === col ? 'is-selected' : ''}" 
                       data-option-color="${escapeHtml(col)}"
                       role="radio"
                       aria-checked="${selectedColor === col}"
                       aria-label="Color ${escapeHtml(col)}">
-                      ${swatchThumb
-                        ? `<span class="swatch-thumb" aria-hidden="true"><img src="${swatchThumb}" alt="" loading="lazy" decoding="async" /></span>`
-                        : `<span class="swatch-dot ${swatchHex ? '' : 'swatch-dot-neutral'}" ${swatchHex ? `style="background-color: ${swatchHex};"` : ''} aria-hidden="true"></span>`}
-                      <span class="swatch-label">${escapeHtml(col)}</span>
+                      <span>${escapeHtml(col)}</span>
                     </button>
-                  `;
-                  }).join('')}
+                  `).join('')}
                 </div>
               </div>
             ` : ''}

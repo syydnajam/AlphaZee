@@ -5,27 +5,27 @@ import { formatVariantStockStatus, formatAggregateStockStatus, formatHoldCountdo
 import { subscribeStockStream } from '../src/utils/api.js';
 import { cart } from '../src/utils/cart.js';
 
-describe('5-State Storefront Stock Status & Hold Countdown Helpers', () => {
-  it('formats all 5 stock states accurately', () => {
+describe('2-State Storefront Stock Status & Hold Countdown Helpers', () => {
+  it('shows only In Stock and Out of Stock without exposing remaining unit counts', () => {
     const inStock = formatVariantStockStatus({ stock_status: 'in_stock', low_stock_count: null, availability: 'available' });
     assert.equal(inStock.status, 'in_stock');
-    assert.equal(inStock.label, 'In Stock — Ready to ship');
+    assert.equal(inStock.label, 'In Stock');
     assert.equal(inStock.canAdd, true);
 
     const lowStock = formatVariantStockStatus({ stock_status: 'low_stock', low_stock_count: 3, availability: 'available' });
-    assert.equal(lowStock.status, 'low_stock');
-    assert.equal(lowStock.label, 'Only 3 left in stock');
+    assert.equal(lowStock.status, 'in_stock');
+    assert.equal(lowStock.label, 'In Stock');
     assert.equal(lowStock.canAdd, true);
 
     const lastPiece = formatVariantStockStatus({ stock_status: 'last_piece', low_stock_count: 1, availability: 'available' });
-    assert.equal(lastPiece.status, 'last_piece');
-    assert.equal(lastPiece.label, 'Last piece remaining');
+    assert.equal(lastPiece.status, 'in_stock');
+    assert.equal(lastPiece.label, 'In Stock');
     assert.equal(lastPiece.canAdd, true);
 
     const held = formatVariantStockStatus({ stock_status: 'held_in_carts', cart_held_any: true, availability: 'unavailable' });
-    assert.equal(held.status, 'held_in_carts');
-    assert.equal(held.label, "Held in another shopper's bag — may free up within 15 min");
-    assert.equal(held.ctaLabel, 'Temporarily Held');
+    assert.equal(held.status, 'out_of_stock');
+    assert.equal(held.label, 'Out of Stock');
+    assert.equal(held.ctaLabel, 'Out of Stock');
     assert.equal(held.canAdd, false);
 
     const oos = formatVariantStockStatus({ stock_status: 'out_of_stock', cart_held_any: false, availability: 'unavailable' });
@@ -36,9 +36,9 @@ describe('5-State Storefront Stock Status & Hold Countdown Helpers', () => {
   });
 
   it('falls back cleanly to availability when stock_status is omitted', () => {
-    assert.equal(formatVariantStockStatus({ availability: 'available' }).status, 'in_stock');
-    assert.equal(formatVariantStockStatus({ availability: 'unavailable' }).status, 'out_of_stock');
-    assert.equal(formatVariantStockStatus({ availability: 'unavailable', cart_held_any: true }).status, 'held_in_carts');
+    assert.equal(formatVariantStockStatus({ availability: 'available' }).label, 'In Stock');
+    assert.equal(formatVariantStockStatus({ availability: 'unavailable' }).label, 'Out of Stock');
+    assert.equal(formatVariantStockStatus({ availability: 'unavailable', cart_held_any: true }).label, 'Out of Stock');
   });
 
   it('picks best aggregate status across candidate variants', () => {
@@ -46,8 +46,8 @@ describe('5-State Storefront Stock Status & Hold Countdown Helpers', () => {
       { stock_status: 'out_of_stock', availability: 'unavailable' },
       { stock_status: 'low_stock', low_stock_count: 4, availability: 'available' },
     ]);
-    assert.equal(agg.status, 'low_stock');
-    assert.equal(agg.label, 'Only 4 left in stock');
+    assert.equal(agg.status, 'in_stock');
+    assert.equal(agg.label, 'In Stock');
   });
 
   it('formats hold countdown for active, warning (<2m), and expired states', () => {
@@ -260,7 +260,7 @@ describe('ProductPage Live Stock SSE Updates', () => {
 
       const badge = page.element.querySelector('#product-detail-stock');
       const btn = page.element.querySelector('#btn-add-to-cart');
-      assert.equal(badge.textContent.trim(), 'Last piece remaining');
+      assert.equal(badge.textContent.trim(), 'In Stock');
       assert.equal(btn.disabled, false);
 
       esInstance.emit('stock_update', {
@@ -271,9 +271,9 @@ describe('ProductPage Live Stock SSE Updates', () => {
         cart_held_any: true,
       });
 
-      assert.equal(badge.textContent.trim(), "Held in another shopper's bag — may free up within 15 min");
+      assert.equal(badge.textContent.trim(), 'Out of Stock');
       assert.equal(btn.disabled, true);
-      assert.equal(btn.textContent.trim(), 'Temporarily Held');
+      assert.equal(btn.textContent.trim(), 'Out of Stock');
     } finally {
       page?.destroy();
       globalThis.window = oldWindow;
