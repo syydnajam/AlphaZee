@@ -150,8 +150,8 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
       const isPositiveMargin = order.estimated_contribution_minor >= 0;
       const statusColorMap = {
         delivered: '#34D399',
-        dispatched: '#38BDF8',
-        confirmed: '#818CF8',
+        dispatched: '#F4F4F5',
+        confirmed: '#F4F4F5',
         placed: '#FBBF24',
         rto: '#F87171',
         cancelled: '#9CA3AF',
@@ -170,7 +170,7 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
                 ${(line.variant_color || line.variant_size) ? `<div style="font-size: 0.6875rem; color: rgba(255, 255, 255, 0.5);">${escapeHtml([line.variant_color, line.variant_size].filter(Boolean).join(' / '))}</div>` : ''}
               </td>
               <td style="padding: 8px 10px; text-align: center;">
-                <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 0.6875rem; font-weight: 500; ${isAlphazee ? 'background: rgba(16, 185, 129, 0.15); color: #34D399;' : 'background: rgba(56, 189, 248, 0.15); color: #38BDF8;'}">
+                <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 0.6875rem; font-weight: 500; ${isAlphazee ? 'background: rgba(16, 185, 129, 0.15); color: #34D399;' : 'background: rgba(255, 255, 255, 0.08); color: #F4F4F5;'}">
                   ${isAlphazee ? 'AlphaZee Owned' : 'Vendor Consigned'}
                 </span>
                 ${isAlphazee ? '<div style="font-size: 0.625rem; color: rgba(255, 255, 255, 0.4); margin-top: 2px;">0 vendor liability</div>' : ''}
@@ -303,7 +303,7 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
     // Marketing Rows
     const marketingRowsHtml = ((marketingAnalytics && marketingAnalytics.channels) || []).map(c => `
       <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-size: 0.8125rem;">
-        <td style="padding: 10px 12px; font-weight: 600; color: #38BDF8;">${escapeHtml(c.utm_source)}</td>
+        <td style="padding: 10px 12px; font-weight: 600; color: #F4F4F5;">${escapeHtml(c.utm_source)}</td>
         <td style="padding: 10px 12px; color: rgba(255, 255, 255, 0.7);">${escapeHtml(c.utm_medium)}</td>
         <td style="padding: 10px 12px; color: rgba(255, 255, 255, 0.7);">${escapeHtml(c.utm_campaign)}</td>
         <td style="padding: 10px 12px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums;">${c.orders_count}</td>
@@ -316,7 +316,7 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
     const marketingCardsHtml = ((marketingAnalytics && marketingAnalytics.channels) || []).map(c => `
       <div style="background: #101318; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px;">
         <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="font-weight: 600; color: #38BDF8; font-size: 0.8125rem;">${escapeHtml(c.utm_source)}</span>
+          <span style="font-weight: 600; color: #F4F4F5; font-size: 0.8125rem;">${escapeHtml(c.utm_source)}</span>
           <span style="font-size: 0.75rem; color: rgba(255, 255, 255, 0.5);">${escapeHtml(c.utm_medium)} / ${escapeHtml(c.utm_campaign)}</span>
         </div>
         <div style="display: flex; justify-content: space-between; font-size: 0.75rem; border-top: 1px solid rgba(255, 255, 255, 0.05); padding-top: 6px;">
@@ -402,10 +402,10 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
 
           <div class="rep-kpi-card">
             <div class="rep-kpi-label">Unit Contribution</div>
-            <div id="kpi-contribution" class="rep-kpi-val" style="color: #38BDF8;">
+            <div id="kpi-contribution" class="rep-kpi-val" style="color: #F4F4F5;">
               ${escapeHtml(r.formatted_contribution_before_overhead || formatPkr(r.contribution_before_overhead_minor || 0))}
             </div>
-            <div class="rep-kpi-sub" style="color: #38BDF8;">
+            <div class="rep-kpi-sub" style="color: #F4F4F5;">
               ${(r.contribution_margin_pct ?? 0).toFixed(1)}% margin on net revenue
             </div>
           </div>
@@ -493,8 +493,8 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
                 <div class="rep-callout-sub">Net Revenue less Net COGS</div>
               </div>
               <div style="text-align: right;">
-                <div class="rep-callout-val" style="color: #38BDF8;">${formatPkr(r.contribution_before_overhead_minor || 0)}</div>
-                <div style="font-size: 0.6875rem; color: #38BDF8; font-weight: 600;">${(r.contribution_margin_pct ?? 0).toFixed(1)}% Margin</div>
+                <div class="rep-callout-val" style="color: #F4F4F5;">${formatPkr(r.contribution_before_overhead_minor || 0)}</div>
+                <div style="font-size: 0.6875rem; color: #F4F4F5; font-weight: 600;">${(r.contribution_margin_pct ?? 0).toFixed(1)}% Margin</div>
               </div>
             </div>
 
@@ -502,7 +502,7 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
             <div style="border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 10px;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <span class="rep-sec-title" style="margin: 0;">Evidenced Logistics & Overhead</span>
-                <span style="font-size: 0.625rem; color: #60A5FA; background: rgba(96, 165, 250, 0.12); padding: 1px 6px; border-radius: 4px;">AlphaZee-Borne Freight</span>
+                <span style="font-size: 0.625rem; color: #F4F4F5; background: rgba(255, 255, 255, 0.08); padding: 1px 6px; border-radius: 4px;">AlphaZee-Borne Freight</span>
               </div>
               <div class="rep-line-row">
                 <span class="rep-line-label">Outbound Courier Freight</span>
@@ -567,7 +567,7 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
           <div class="rep-card">
             <div class="rep-card-header">
               <h3 class="rep-card-title">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #38BDF8;"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg>
                 Cash Movement & Account Reconciliation
               </h3>
               <span class="rep-card-tag">Realized Cash Flow</span>
@@ -730,7 +730,7 @@ export async function renderFinancialReports(container, viewGenerationRef, prefe
         <div class="rep-card">
           <div class="rep-card-header">
             <h3 class="rep-card-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #38BDF8;"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
               Marketing Attribution & Campaign Conversion (UTM)
             </h3>
             <span class="rep-card-tag">${((marketingAnalytics && marketingAnalytics.channels) || []).length} Channels</span>

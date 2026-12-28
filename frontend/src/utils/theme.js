@@ -1,9 +1,9 @@
-const THEME_STORAGE_KEY = 'alphazee_theme';
+const THEME_STORAGE_KEY = 'alphazee_theme_v2';
 const VALID_THEMES = new Set(['dark', 'light']);
-const DEFAULT_THEME = 'dark';
+const DEFAULT_THEME = 'light';
 const THEME_META_COLORS = {
   dark: '#10100E',
-  light: '#FAF9F5',
+  light: '#F3EFE6',
 };
 
 const listeners = new Set();

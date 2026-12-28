@@ -3,10 +3,10 @@ import { cart } from '../utils/cart.js';
 import { formatVariantStockStatus, formatAggregateStockStatus } from '../utils/stockStatus.js';
 import { capabilities } from '../utils/capabilities.js';
 import { extractPriceMinor, formatDisplayPrice } from '../utils/money.js';
-import { escapeHtml, sanitizeMediaUrl } from '../utils/dom.js';
+import { escapeHtml, sanitizeMediaUrl, toVariantUrl } from '../utils/dom.js';
 import { mountProductGallery } from './ProductGallery.js';
 import { variantImage, resolveDistinctHoverUrl } from '../utils/productMedia.js';
-import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeLogistics.js';
+import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings, resolveColorSwatch } from '../utils/storeLogistics.js';
 import { animate } from 'motion';
 import { flyToCart } from '../utils/flyToCart.js';
 import { trackFunnelEvent } from '../utils/funnelTracker.js';
@@ -20,7 +20,7 @@ function safeAnimate(el, keyframes, options) {
   } catch {}
 }
 
-export function createProductPage({ onAddedToCart, onNavigate }) {
+export function createProductPage({ onAddedToCart, onBuyNow, onNavigate }) {
   const container = document.createElement('div');
   container.className = 'product-page-container container';
 
@@ -35,6 +35,7 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
   let errorMessage = null;
   let gallery = null;
   let ctaObserver = null;
+  let desktopBar = null;
   let mobileBar = null;
   let mobileScrollListener = null;
   let addedTimer = null;
@@ -82,11 +83,7 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
   function updateLogisticsBlocks() {
     if (!currentProduct) return;
     const logistics = buildLiveLogistics(storeSettings, capsState);
-    const shipLine = container.querySelector('#pdp-logistics-shipping');
-    const payLine = container.querySelector('#pdp-logistics-payment');
     const delBlock = container.querySelector('#pdp-accordion-delivery-body');
-    if (shipLine) shipLine.textContent = logistics.shippingHeadline;
-    if (payLine) payLine.textContent = logistics.paymentHeadline;
     if (delBlock) {
       delBlock.innerHTML = `<p class="product-spec-line"><strong>Dispatch:</strong> <span>${escapeHtml(logistics.dispatchDetail)}</span></p><p class="product-spec-line"><strong>Delivery:</strong> <span>${escapeHtml(logistics.deliveryDetail)}</span></p><p class="product-spec-line"><strong>Returns:</strong> <span>${escapeHtml(logistics.returnDetail)}</span></p>`;
     }
@@ -220,14 +217,15 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
         `<button type="button" class="product-accordion-trigger" id="pdp-accordion-trigger-${key}" aria-expanded="${isOpen}" aria-controls="pdp-accordion-panel-${key}">` +
           `<span class="product-accordion-title">${title}</span>` +
           `<span class="product-accordion-icon" aria-hidden="true">` +
-            `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">` +
-              `<line x1="5" y1="12" x2="19" y2="12"></line>` +
-              `<line class="accordion-plus-vertical" x1="12" y1="5" x2="12" y2="19"></line>` +
+            `<svg class="product-accordion-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+              `<polyline points="6 9 12 15 18 9"></polyline>` +
             `</svg>` +
           `</span>` +
         `</button>` +
-        `<div class="product-accordion-panel" id="pdp-accordion-panel-${key}" ${isOpen ? '' : 'hidden'}>` +
-          `<div class="product-info-content" id="pdp-accordion-${key}-body">${bodyHtml}</div>` +
+        `<div class="product-accordion-panel" id="pdp-accordion-panel-${key}" aria-hidden="${!isOpen}">` +
+          `<div class="product-accordion-panel-inner">` +
+            `<div class="product-info-content" id="pdp-accordion-${key}-body">${bodyHtml}</div>` +
+          `</div>` +
         `</div>` +
       `</div>`;
     };
@@ -241,7 +239,33 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       `<p class="product-spec-line"><strong>Delivery:</strong> <span>${escapeHtml(logistics.deliveryDetail)}</span></p>` +
       `<p class="product-spec-line"><strong>Returns:</strong> <span>${escapeHtml(logistics.returnDetail)}</span></p>`;
 
+    const resolvedThumbRaw = activeVariant ? variantImage(product, activeVariant.id) : product.image_url;
+    const stickyThumbSrc = resolvedThumbRaw ? sanitizeMediaUrl(toVariantUrl(resolvedThumbRaw, 'thumb'), '') : '';
+    const ctaDisabled = !isAvailable || priceMinor === null;
+    const addToBagLabel = isAvailable ? 'Add to Bag' : stockInfo.ctaLabel;
+
     container.innerHTML = `
+      <!-- Desktop Sticky Top Buy Bar -->
+      <div class="desktop-sticky-buy-bar" id="desktop-sticky-buy-bar" aria-hidden="true">
+        <div class="desktop-sticky-buy-inner">
+          <div class="desktop-sticky-product">
+            ${stickyThumbSrc ? `<img src="${stickyThumbSrc}" alt="" class="desktop-sticky-thumb" width="44" height="44" decoding="async" />` : `<div class="desktop-sticky-thumb desktop-sticky-thumb-fallback">AZ</div>`}
+            <div class="desktop-sticky-meta">
+              <span class="desktop-sticky-title">${safeTitle}${selectedSize ? ` · ${escapeHtml(selectedSize)}` : ''}</span>
+              <span class="desktop-sticky-price price-tabular" id="desktop-bar-price">${displayPrice}</span>
+            </div>
+          </div>
+          <div class="desktop-sticky-actions">
+            <button type="button" class="btn btn-secondary desktop-bar-btn" id="btn-desktop-add-to-cart" ${ctaDisabled ? 'disabled' : ''}>
+              ${addToBagLabel}
+            </button>
+            <button type="button" class="btn btn-primary desktop-bar-btn-buy" id="btn-desktop-buy-now" ${ctaDisabled ? 'disabled' : ''}>
+              Buy Now
+            </button>
+          </div>
+        </div>
+      </div>
+
       <nav class="product-breadcrumb" aria-label="Breadcrumb">
         <a href="/" data-nav="/">Home</a>
         <span class="product-breadcrumb-sep">/</span>
@@ -253,12 +277,12 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       </nav>
 
       <div class="product-page-grid">
-        <!-- 58% Gallery Stage -->
+        <!-- Bounded Gallery Stage -->
         <div class="product-page-gallery" id="product-gallery-host">
           <!-- Mount Product Gallery -->
         </div>
 
-        <!-- 42% Purchase Details -->
+        <!-- Purchase Details -->
         <div class="product-page-details is-sticky">
           ${safeCollection ? `<div class="product-collection-eyebrow">${safeCollection}</div>` : ''}
           <h1 class="product-page-title">${safeTitle}</h1>
@@ -281,17 +305,26 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
                   <span class="option-group-title">Color</span>
                   <span class="option-group-value" id="selected-color-name">${escapeHtml(selectedColor || '')}</span>
                 </div>
-                <div class="option-chips" role="radiogroup" aria-label="Select color">
-                  ${colors.map(col => `
+                <div class="option-chips swatch-tiles" role="radiogroup" aria-label="Select color">
+                  ${colors.map(col => {
+                    const variantForColor = variants.find(v => v.color === col && (!selectedSize || v.size === selectedSize)) || variants.find(v => v.color === col);
+                    const variantMedia = variantForColor ? (product.media || []).find(m => m.variant_id === variantForColor.id && m.kind === 'image') : null;
+                    const swatchThumb = variantMedia?.url ? sanitizeMediaUrl(toVariantUrl(variantMedia.url, 'thumb'), '') : '';
+                    const swatchHex = resolveColorSwatch(col);
+                    return `
                     <button type="button" 
-                      class="option-chip ${selectedColor === col ? 'is-selected' : ''}" 
+                      class="option-chip color-swatch-tile ${selectedColor === col ? 'is-selected' : ''}" 
                       data-option-color="${escapeHtml(col)}"
                       role="radio"
                       aria-checked="${selectedColor === col}"
                       aria-label="Color ${escapeHtml(col)}">
-                      <span>${escapeHtml(col)}</span>
+                      ${swatchThumb
+                        ? `<span class="swatch-thumb" aria-hidden="true"><img src="${swatchThumb}" alt="" loading="lazy" decoding="async" /></span>`
+                        : `<span class="swatch-dot ${swatchHex ? '' : 'swatch-dot-neutral'}" ${swatchHex ? `style="background-color: ${swatchHex};"` : ''} aria-hidden="true"></span>`}
+                      <span class="swatch-label">${escapeHtml(col)}</span>
                     </button>
-                  `).join('')}
+                  `;
+                  }).join('')}
                 </div>
               </div>
             ` : ''}
@@ -305,13 +338,13 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
                     ${hasSizeInfo ? `<button type="button" class="btn-inline-link" id="btn-jump-size-guide">Size guide</button>` : ''}
                   </div>
                 </div>
-                <div class="option-chips" role="radiogroup" aria-label="Select size">
+                <div class="option-chips size-pills" role="radiogroup" aria-label="Select size">
                   ${sizes.map(sz => {
                     const variantForSize = variants.find(v => v.size === sz && (!selectedColor || v.color === selectedColor));
                     const szAvailable = variantForSize ? variantForSize.availability === 'available' : false;
                     return `
                       <button type="button" 
-                        class="option-chip ${selectedSize === sz ? 'is-selected' : ''} ${!szAvailable ? 'is-unavailable' : ''}" 
+                        class="option-chip size-pill ${selectedSize === sz ? 'is-selected' : ''} ${!szAvailable ? 'is-unavailable' : ''}" 
                         data-option-size="${escapeHtml(sz)}"
                         role="radio"
                         aria-checked="${selectedSize === sz}"
@@ -328,40 +361,65 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
             ` : ''}
           </div>
 
-          <!-- Unified Quantity + Primary CTA Row -->
+          <!-- Unified Quantity + Dual CTAs Row -->
           <div class="product-buy-row">
             <div class="qty-stepper" aria-label="Quantity selector">
               <button type="button" class="qty-btn" id="btn-qty-minus" aria-label="Decrease quantity" ${quantity <= 1 ? 'disabled' : ''}>−</button>
               <input type="text" class="qty-value" id="qty-input" value="${quantity}" readonly aria-label="Quantity" />
               <button type="button" class="qty-btn" id="btn-qty-plus" aria-label="Increase quantity" ${quantity >= 99 ? 'disabled' : ''}>+</button>
             </div>
-            <button 
-              type="button" 
-              class="btn btn-primary btn-add-to-cart" 
-              id="btn-add-to-cart"
-              ${!isAvailable || priceMinor === null ? 'disabled' : ''}>
-              ${isAvailable ? 'Add to Shopping Bag' : stockInfo.ctaLabel}
-            </button>
+            <div class="product-cta-group">
+              <button 
+                type="button" 
+                class="btn btn-secondary btn-add-to-cart" 
+                id="btn-add-to-cart"
+                ${ctaDisabled ? 'disabled' : ''}>
+                ${addToBagLabel}
+              </button>
+              <button 
+                type="button" 
+                class="btn btn-primary btn-buy-now" 
+                id="btn-buy-now"
+                ${ctaDisabled ? 'disabled' : ''}>
+                Buy Now
+              </button>
+            </div>
           </div>
           <div id="pdp-hold-error" class="form-error" role="alert" hidden style="margin-top: 8px; font-size: 0.8125rem;"></div>
 
-          <!-- Verified Store Logistics Card -->
-          <div class="product-logistics-card" id="product-logistics-summary">
-            <div class="product-logistics-row">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <!-- 4-Column Compact Trust Strip (2x2 on Mobile) -->
+          <div class="product-trust-strip" id="product-logistics-summary" aria-label="Store guarantees">
+            <div class="product-trust-item">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="1" y="3" width="15" height="13"></rect>
                 <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
                 <circle cx="5.5" cy="18.5" r="2.5"></circle>
                 <circle cx="18.5" cy="18.5" r="2.5"></circle>
               </svg>
-              <span id="pdp-logistics-shipping">${escapeHtml(logistics.shippingHeadline)}</span>
+              <span>All Pakistan Delivery</span>
             </div>
-            <div class="product-logistics-row">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <div class="product-trust-item">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="6" width="20" height="12" rx="2"></rect>
+                <circle cx="12" cy="12" r="2"></circle>
+                <path d="M6 12h.01M18 12h.01"></path>
+              </svg>
+              <span>COD &amp; EasyPaisa</span>
+            </div>
+            <div class="product-trust-item">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+              <span>7-Day Size Exchange</span>
+            </div>
+            <div class="product-trust-item">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                 <polyline points="9 12 11 14 15 10"></polyline>
               </svg>
-              <span id="pdp-logistics-payment">${escapeHtml(logistics.paymentHeadline)}</span>
+              <span>Direct Owner Verified</span>
             </div>
           </div>
 
@@ -380,15 +438,20 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
         ${renderRelatedHtml()}
       </div>
 
-      <!-- Mobile Sticky Purchase Bar -->
+      <!-- Mobile Sticky Frosted-Glass Purchase Bar -->
       <div class="mobile-purchase-bar" id="mobile-purchase-bar" aria-hidden="true">
         <div class="mobile-bar-info">
           <span class="mobile-bar-title">${safeTitle}${selectedSize ? ` (${escapeHtml(selectedSize)})` : ''}</span>
           <span class="mobile-bar-price price-tabular">${displayPrice}</span>
         </div>
-        <button type="button" class="btn btn-primary mobile-bar-btn" id="btn-mobile-add-to-cart" ${!isAvailable || priceMinor === null ? 'disabled' : ''}>
-          ${isAvailable ? 'Add to Bag' : stockInfo.ctaLabel}
-        </button>
+        <div class="mobile-bar-actions">
+          <button type="button" class="btn btn-secondary mobile-bar-btn" id="btn-mobile-add-to-cart" ${ctaDisabled ? 'disabled' : ''}>
+            ${addToBagLabel}
+          </button>
+          <button type="button" class="btn btn-primary mobile-bar-btn-buy" id="btn-mobile-buy-now" ${ctaDisabled ? 'disabled' : ''}>
+            Buy Now
+          </button>
+        </div>
       </div>
     `;
 
@@ -535,7 +598,21 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
     });
   }
 
-  function handleAddToCart(event) {
+  function triggerImmediateCheckout() {
+    if (typeof onBuyNow === 'function') {
+      onBuyNow();
+      return;
+    }
+    if (typeof document === 'undefined') return;
+    const checkoutBtn = document.querySelector('#btn-checkout');
+    if (checkoutBtn && !checkoutBtn.disabled) {
+      checkoutBtn.click();
+      return;
+    }
+    document.querySelector('#cart-btn')?.click();
+  }
+
+  function handleAddToCart(event, { buyNow = false } = {}) {
     const product = currentProduct;
     if (!product) return;
     const holdErrEl = container.querySelector('#pdp-hold-error');
@@ -581,31 +658,33 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
 
     if (added) {
       trackFunnelEvent('add_to_cart', { productId: currentProduct.id, variantId: active.id });
+      if (buyNow) {
+        triggerImmediateCheckout();
+        return;
+      }
       const sourceEl = event?.currentTarget || container.querySelector('#btn-add-to-cart');
       flyToCart({ sourceEl, imageUrl: resolvedImageUrl });
+    } else if (buyNow) {
+      return;
     }
 
-    const desktopBtn = container.querySelector('#btn-add-to-cart');
-    const mobileBtn = container.querySelector('#btn-mobile-add-to-cart');
-    if (desktopBtn) {
-      desktopBtn.classList.add('is-added');
-      desktopBtn.textContent = 'Added to Bag ✓';
-    }
-    if (mobileBtn) {
-      mobileBtn.classList.add('is-added');
-      mobileBtn.textContent = 'Added ✓';
-    }
+    const addButtons = [
+      container.querySelector('#btn-add-to-cart'),
+      container.querySelector('#btn-desktop-add-to-cart'),
+      container.querySelector('#btn-mobile-add-to-cart'),
+    ].filter(Boolean);
+
+    addButtons.forEach((btn) => {
+      btn.classList.add('is-added');
+      btn.textContent = 'Added ✓';
+    });
     if (addedTimer) clearTimeout(addedTimer);
     addedTimer = setTimeout(() => {
       addedTimer = null;
-      if (desktopBtn) {
-        desktopBtn.classList.remove('is-added');
-        desktopBtn.textContent = 'Add to Shopping Bag';
-      }
-      if (mobileBtn) {
-        mobileBtn.classList.remove('is-added');
-        mobileBtn.textContent = 'Add to Bag';
-      }
+      addButtons.forEach((btn) => {
+        btn.classList.remove('is-added');
+        btn.textContent = 'Add to Bag';
+      });
     }, 1500);
 
     if (onAddedToCart) {
@@ -614,8 +693,12 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
   }
 
   function attachAddToCartHandlers() {
-    container.querySelector('#btn-add-to-cart')?.addEventListener('click', handleAddToCart);
-    container.querySelector('#btn-mobile-add-to-cart')?.addEventListener('click', handleAddToCart);
+    container.querySelector('#btn-add-to-cart')?.addEventListener('click', (e) => handleAddToCart(e, { buyNow: false }));
+    container.querySelector('#btn-desktop-add-to-cart')?.addEventListener('click', (e) => handleAddToCart(e, { buyNow: false }));
+    container.querySelector('#btn-mobile-add-to-cart')?.addEventListener('click', (e) => handleAddToCart(e, { buyNow: false }));
+    container.querySelector('#btn-buy-now')?.addEventListener('click', (e) => handleAddToCart(e, { buyNow: true }));
+    container.querySelector('#btn-desktop-buy-now')?.addEventListener('click', (e) => handleAddToCart(e, { buyNow: true }));
+    container.querySelector('#btn-mobile-buy-now')?.addEventListener('click', (e) => handleAddToCart(e, { buyNow: true }));
   }
 
   function toggleAccordion(key, forceOpen = null) {
@@ -632,12 +715,7 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       item.classList.remove('is-open');
     }
     trigger?.setAttribute('aria-expanded', String(nextOpen));
-    if (panel) {
-      panel.hidden = !nextOpen;
-      if (panel.style && typeof panel.style === 'object') {
-        panel.style.display = nextOpen ? 'block' : 'none';
-      }
-    }
+    panel?.setAttribute('aria-hidden', String(!nextOpen));
   }
 
   function attachAccordionHandlers() {
@@ -655,43 +733,44 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
   }
 
   function setupMobileBarObserver() {
-    const mainBtn = container.querySelector('#btn-add-to-cart');
+    const buyRow = container.querySelector('.product-buy-row') || container.querySelector('#btn-add-to-cart');
+    desktopBar = container.querySelector('#desktop-sticky-buy-bar');
     mobileBar = container.querySelector('#mobile-purchase-bar');
-    if (!mainBtn || !mobileBar) return;
+    if (!buyRow || (!mobileBar && !desktopBar)) return;
 
     if (typeof window !== 'undefined' && mobileScrollListener) {
       window.removeEventListener?.('scroll', mobileScrollListener);
       mobileScrollListener = null;
     }
 
+    const setBarsVisible = (visible) => {
+      [mobileBar, desktopBar].forEach((bar) => {
+        if (!bar) return;
+        bar.classList.toggle('is-visible', visible);
+        bar.setAttribute('aria-hidden', String(!visible));
+      });
+    };
+
     const checkVisibility = () => {
-      if (!mainBtn || !mobileBar || typeof mainBtn.getBoundingClientRect !== 'function') return;
-      const rect = mainBtn.getBoundingClientRect();
+      if (!buyRow || typeof buyRow.getBoundingClientRect !== 'function') return;
+      const rect = buyRow.getBoundingClientRect();
       const scrollY = typeof window !== 'undefined' ? (window.scrollY || 0) : 0;
-      const isPast = rect.bottom <= 60 || (rect.top <= 80 && scrollY > 300);
-      if (isPast) {
-        mobileBar.classList.add('is-visible');
-        mobileBar.setAttribute('aria-hidden', 'false');
-      } else {
-        mobileBar.classList.remove('is-visible');
-        mobileBar.setAttribute('aria-hidden', 'true');
-      }
+      const isPast = rect.bottom <= 72 || (rect.top <= 80 && scrollY > 300);
+      setBarsVisible(isPast);
     };
 
     if (typeof IntersectionObserver !== 'undefined') {
       ctaObserver = new IntersectionObserver((entries) => {
         entries.forEach(entry => {
           if (!entry.isIntersecting && entry.boundingClientRect.top <= 100) {
-            mobileBar.classList.add('is-visible');
-            mobileBar.setAttribute('aria-hidden', 'false');
+            setBarsVisible(true);
           } else if (entry.isIntersecting) {
-            mobileBar.classList.remove('is-visible');
-            mobileBar.setAttribute('aria-hidden', 'true');
+            setBarsVisible(false);
           }
         });
       }, { threshold: [0, 0.1] });
 
-      ctaObserver.observe(mainBtn);
+      ctaObserver.observe(buyRow);
     }
 
     if (typeof window !== 'undefined') {
@@ -735,21 +814,22 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       else badge.textContent = stockInfo.label;
     }
 
-    const desktopBtn = container.querySelector('#btn-add-to-cart');
-    if (desktopBtn) {
-      desktopBtn.disabled = !stockInfo.canAdd || priceMinor === null;
-      if (!desktopBtn.classList.contains('is-added')) {
-        desktopBtn.textContent = stockInfo.canAdd ? 'Add to Shopping Bag' : stockInfo.ctaLabel;
-      }
-    }
+    const ctaDisabled = !stockInfo.canAdd || priceMinor === null;
+    const addLabel = stockInfo.canAdd ? 'Add to Bag' : stockInfo.ctaLabel;
 
-    const mobileBtn = container.querySelector('#btn-mobile-add-to-cart');
-    if (mobileBtn) {
-      mobileBtn.disabled = !stockInfo.canAdd || priceMinor === null;
-      if (!mobileBtn.classList.contains('is-added')) {
-        mobileBtn.textContent = stockInfo.canAdd ? 'Add to Bag' : stockInfo.ctaLabel;
+    ['#btn-add-to-cart', '#btn-desktop-add-to-cart', '#btn-mobile-add-to-cart'].forEach((sel) => {
+      const btn = container.querySelector(sel);
+      if (!btn) return;
+      btn.disabled = ctaDisabled;
+      if (!btn.classList.contains('is-added')) {
+        btn.textContent = addLabel;
       }
-    }
+    });
+
+    ['#btn-buy-now', '#btn-desktop-buy-now', '#btn-mobile-buy-now'].forEach((sel) => {
+      const btn = container.querySelector(sel);
+      if (btn) btn.disabled = ctaDisabled;
+    });
 
     container.querySelectorAll('[data-option-size]').forEach(btn => {
       const sz = btn.dataset.optionSize;
@@ -913,6 +993,7 @@ export function createProductPage({ onAddedToCart, onNavigate }) {
       }
       container.innerHTML = '';
       currentProduct = null;
+      desktopBar = null;
       mobileBar = null;
     }
   };

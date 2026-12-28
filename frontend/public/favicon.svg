@@ -1,4 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="50 380 1154 480">
-  <!-- AlphaZee Favicon: Crisp AZ Symbol with Balanced Padding -->
-  <image href="/logo/Modern%20black%20AZ%20monogram-1.png" width="1254" height="1254" x="0" y="0" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="AlphaZee AZ monogram">
+  <rect width="64" height="64" rx="14" fill="#F3EFE6" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="13.25" fill="none" stroke="#1C1915" stroke-opacity="0.14" stroke-width="1.5" />
+  <!-- Geometric slanted AZ monogram matching AlphaZee brand mark -->
+  <path
+    fill="#1C1915"
+    fill-rule="evenodd"
+    d="M7 44 L25 20 H31.5 L36.5 32 L28.8 39 V36.5 H20 L17.5 39.5 H28.8 L28.8 40 L27 40 L26.5 39.5 H17.5 L14 44 Z M27 24.5 L21.5 32.5 H29.5 Z"
+  />
+  <path
+    fill="#1C1915"
+    d="M33 20 H57 L43 38 H56 L51.5 44 H27.5 L44.5 26.5 H36 Z"
+  />
 </svg>

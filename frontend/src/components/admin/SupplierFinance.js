@@ -99,7 +99,7 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
         </div>
         <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 14px;">
           <div style="font-size: 0.75rem; color: rgba(255, 255, 255, 0.7); text-transform: uppercase;">Total Payments</div>
-          <div id="kpi-payments" style="font-size: 1.125rem; font-weight: 700; color: #60A5FA; margin-top: 4px;">PKR 0</div>
+          <div id="kpi-payments" style="font-size: 1.125rem; font-weight: 700; color: #F4F4F5; margin-top: 4px;">PKR 0</div>
           <div style="font-size: 0.7rem; color: rgba(255, 255, 255, 0.5); margin-top: 2px;">Disbursements made to vendor</div>
         </div>
         <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 14px;">
@@ -118,7 +118,7 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
           <button id="btn-open-advance-modal" class="btn" style="background: rgba(251, 191, 36, 0.15); color: #FBBF24; font-size: 0.8125rem; padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(251, 191, 36, 0.3);">
             + Disburse Advance
           </button>
-          <button id="btn-open-refund-modal" class="btn" style="background: rgba(96, 165, 250, 0.15); color: #60A5FA; font-size: 0.8125rem; padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(96, 165, 250, 0.3);">
+          <button id="btn-open-refund-modal" class="btn" style="background: rgba(255, 255, 255, 0.08); color: #F4F4F5; font-size: 0.8125rem; padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.24);">
             + Supplier Refund
           </button>
           <button id="btn-open-charge-modal" class="btn" style="background: rgba(255, 255, 255, 0.1); color: #FFF; font-size: 0.8125rem; padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.2);">
@@ -638,7 +638,7 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
           </div>
           <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px;">
             <button type="button" id="btn-cancel-refund" class="btn" style="background: none; border: 1px solid rgba(255,255,255,0.2); color: #FFF; font-size: 0.75rem; padding: 6px 12px; border-radius: 4px;">Cancel</button>
-            <button type="submit" id="btn-save-refund" class="btn" style="background: #60A5FA; color: #000; font-weight: 700; font-size: 0.75rem; padding: 6px 14px; border-radius: 4px;">Record Refund</button>
+            <button type="submit" id="btn-save-refund" class="btn" style="background: #F4F4F5; color: #000; font-weight: 700; font-size: 0.75rem; padding: 6px 14px; border-radius: 4px;">Record Refund</button>
           </div>
         </form>
       </div>
@@ -855,7 +855,7 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 10px;">
               <div style="font-size: 0.7rem; color: rgba(255,255,255,0.5); text-transform: uppercase;">Vendor Refunds (+)</div>
-              <div style="font-size: 1rem; font-weight: 700; color: #60A5FA; margin-top: 2px;">+ ${formatPkr(stmt.refunds_in_period_minor)}</div>
+              <div style="font-size: 1rem; font-weight: 700; color: #F4F4F5; margin-top: 2px;">+ ${formatPkr(stmt.refunds_in_period_minor)}</div>
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 10px;">
               <div style="font-size: 0.7rem; color: rgba(255,255,255,0.5); text-transform: uppercase;">Credit Notes (-)</div>
@@ -863,11 +863,11 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 10px;">
               <div style="font-size: 0.7rem; color: rgba(255,255,255,0.5); text-transform: uppercase;">Payments Disbursed (-)</div>
-              <div style="font-size: 1rem; font-weight: 700; color: #60A5FA; margin-top: 2px;">- ${formatPkr(stmt.payments_in_period_minor)}</div>
+              <div style="font-size: 1rem; font-weight: 700; color: #F4F4F5; margin-top: 2px;">- ${formatPkr(stmt.payments_in_period_minor)}</div>
             </div>
-            <div style="background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 6px; padding: 10px;">
-              <div style="font-size: 0.7rem; color: #38BDF8; text-transform: uppercase; font-weight: 600;">Closing Payable</div>
-              <div style="font-size: 1.1rem; font-weight: 700; color: #38BDF8; margin-top: 2px;">${formatPkr(closeBal)}</div>
+            <div style="background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 6px; padding: 10px;">
+              <div style="font-size: 0.7rem; color: #F4F4F5; text-transform: uppercase; font-weight: 600;">Closing Payable</div>
+              <div style="font-size: 1.1rem; font-weight: 700; color: #F4F4F5; margin-top: 2px;">${formatPkr(closeBal)}</div>
             </div>
           </div>
 
@@ -890,14 +890,14 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
                   <th style="padding: 8px 10px;">Reference</th>
                   <th style="padding: 8px 10px;">Type</th>
                   <th style="padding: 8px 10px; text-align: right;">Amount</th>
-                  <th style="padding: 8px 10px; text-align: right; color: #38BDF8;">Running Payable</th>
+                  <th style="padding: 8px 10px; text-align: right; color: #F4F4F5;">Running Payable</th>
                 </tr>
               </thead>
               <tbody>
                 <tr style="background: rgba(255,255,255,0.02); font-weight: 600; border-bottom: 1px dashed rgba(255,255,255,0.1);">
                   <td style="padding: 6px 10px;">${escapeHtml(sDate)}</td>
                   <td style="padding: 6px 10px;" colspan="3">Opening Balance as of ${escapeHtml(sDate)}</td>
-                  <td style="padding: 6px 10px; text-align: right; color: #38BDF8;">${formatPkr(openBal)}</td>
+                  <td style="padding: 6px 10px; text-align: right; color: #F4F4F5;">${formatPkr(openBal)}</td>
                 </tr>
                 ${stmt.entries.map(e => {
                   const isCredit = e.direction === 'credit';
@@ -909,7 +909,7 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
                       <td style="padding: 6px 10px; font-weight: 600;">${escapeHtml(e.reference)}</td>
                       <td style="padding: 6px 10px;"><code>${escapeHtml(e.entry_type)}</code></td>
                       <td style="padding: 6px 10px; text-align: right; color: ${color}; font-weight: 700;">${sign} ${formatPkr(e.amount_minor)}</td>
-                      <td style="padding: 6px 10px; text-align: right; font-weight: 700; color: #38BDF8;">${formatPkr(e.running_payable_minor)}</td>
+                      <td style="padding: 6px 10px; text-align: right; font-weight: 700; color: #F4F4F5;">${formatPkr(e.running_payable_minor)}</td>
                     </tr>
                   `;
                 }).join('')}
@@ -1135,7 +1135,7 @@ export function createSupplierFinanceView(supplier, { onClose = () => {} } = {})
           <div id="ob-preview-box" style="display: none; background: rgba(0,0,0,0.3); border: 1px dashed rgba(255,255,255,0.2); border-radius: 6px; padding: 10px; margin-top: 4px;">
             <div style="font-size: 0.75rem; color: rgba(255,255,255,0.6);">Current Balance: <span id="prev-current" style="color: #FFF; font-weight: 600;"></span></div>
             <div style="font-size: 0.75rem; color: rgba(255,255,255,0.6); margin-top: 2px;">Proposed Change: <span id="prev-change" style="color: #34D399; font-weight: 600;"></span></div>
-            <div style="font-size: 0.8125rem; color: #FFF; font-weight: 700; margin-top: 4px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 4px;">Projected Balance: <span id="prev-projected" style="color: #60A5FA;"></span></div>
+            <div style="font-size: 0.8125rem; color: #FFF; font-weight: 700; margin-top: 4px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 4px;">Projected Balance: <span id="prev-projected" style="color: #F4F4F5;"></span></div>
           </div>
 
           <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px;">

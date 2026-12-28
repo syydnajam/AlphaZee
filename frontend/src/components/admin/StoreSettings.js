@@ -381,7 +381,7 @@ export function createStoreSettingsComponent() {
             <div class="set-card">
               <div class="set-card-header">
                 <h3 class="set-card-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #38BDF8;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                   Store Announcement Banner
                 </h3>
                 <label style="display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--admin-text-secondary); cursor: pointer;">
@@ -408,7 +408,7 @@ export function createStoreSettingsComponent() {
             <div class="set-card">
               <div class="set-card-header">
                 <h3 class="set-card-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #38BDF8;"><polyline points="4 7 4 4 20 4 20 7"></polyline><line x1="9" y1="20" x2="15" y2="20"></line><line x1="12" y1="4" x2="12" y2="20"></line></svg>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><polyline points="4 7 4 4 20 4 20 7"></polyline><line x1="9" y1="20" x2="15" y2="20"></line><line x1="12" y1="4" x2="12" y2="20"></line></svg>
                   Storefront Homepage Sections Copy
                 </h3>
                 <div class="set-action-group">
@@ -422,7 +422,7 @@ export function createStoreSettingsComponent() {
                 <!-- Group 1: Collections Section -->
                 <div style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--admin-border-subtle); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
                   <div style="font-size: 0.75rem; font-weight: 600; color: #fff; text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; gap: 6px;">
-                    <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #38BDF8;"></span>
+                    <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #F4F4F5;"></span>
                     1. Collections Section (Homepage)
                   </div>
                   <div>
@@ -476,7 +476,7 @@ export function createStoreSettingsComponent() {
                   <div class="reassurance-editor-card" id="reassurance-card-${idx}" style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--admin-border-subtle); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
                     <div style="display: flex; align-items: center; justify-content: space-between;">
                       <div style="font-size: 0.75rem; font-weight: 600; color: #fff; text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; gap: 6px;">
-                        <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: ${idx === 0 ? '#38BDF8' : idx === 1 ? '#10B981' : '#F59E0B'};"></span>
+                        <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: ${idx === 0 ? '#F4F4F5' : idx === 1 ? '#10B981' : '#F59E0B'};"></span>
                         Badge ${idx + 1} • <span style="color: var(--admin-text-secondary);">${escapeHtml(item.id || `badge_${idx+1}`)}</span>
                       </div>
                       <input type="hidden" id="reassurance-id-${idx}" value="${escapeHtml(item.id || `badge_${idx+1}`)}">
@@ -565,7 +565,7 @@ export function createStoreSettingsComponent() {
             <div class="set-card-header">
               <div style="display: flex; align-items: center; gap: 8px;">
                 <h3 class="set-card-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #6366F1;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                   Storefront Footer Brand Quote & Story
                 </h3>
               </div>
@@ -994,8 +994,8 @@ export function createStoreSettingsComponent() {
               </div>
 
               <!-- Email / Gmail Channel Section -->
-              <div style="background: rgba(56, 189, 248, 0.03); border: 1px solid rgba(56, 189, 248, 0.15); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
-                <div style="font-size: 0.75rem; font-weight: 600; color: #38BDF8; display: flex; align-items: center; gap: 6px;">
+              <div style="background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
+                <div style="font-size: 0.75rem; font-weight: 600; color: #F4F4F5; display: flex; align-items: center; gap: 6px;">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
                   Email & Gmail 1-Click Inquiry Channel
                 </div>
@@ -1051,7 +1051,7 @@ export function createStoreSettingsComponent() {
             <div class="set-card-header">
               <div style="display: flex; align-items: center; gap: 8px;">
                 <h3 class="set-card-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #38BDF8;"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                   Storefront FAQ Questions
                 </h3>
                 <span class="faq-count-pill">${faqs.length}</span>
@@ -1218,7 +1218,7 @@ export function createStoreSettingsComponent() {
               <div style="font-size: 0.75rem; font-weight: 600; color: #fff; margin-bottom: 4px;">Need Assistance?</div>
               <div style="font-size: 0.6875rem; color: rgba(255, 255, 255, 0.5); margin-bottom: 10px; line-height: 1.4;">
                 ${s.support_hours ? `Hours: ${escapeHtml(s.support_hours)}<br>` : ''}
-                ${s.support_email ? `<span style="color: #38BDF8;">${escapeHtml(s.support_email)}</span>` : 'Our support team is available to assist.'}
+                ${s.support_email ? `<span style="color: #F4F4F5;">${escapeHtml(s.support_email)}</span>` : 'Our support team is available to assist.'}
               </div>
               <div style="display: flex; align-items: center; gap: 8px;">
                 ${s.support_phone ? `
@@ -1242,7 +1242,7 @@ export function createStoreSettingsComponent() {
       <div class="set-card">
         <div class="set-card-header">
           <h3 class="set-card-title">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #38BDF8;"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
             Configuration Revision Ledger
           </h3>
           <span style="font-size: 0.75rem; color: var(--admin-text-muted);">${auditLogs.length} revisions recorded</span>

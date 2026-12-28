@@ -1025,7 +1025,7 @@ export function mountCatalogSection(section, container, context) {
         grandAvail += av;
         return `<td style="padding: 6px 10px; text-align: center;"><span style="color: #FFFFFF; font-weight: 600;">${st}</span> <span style="color: ${av > 0 ? '#4ADE80' : '#F87171'}; font-size: 0.75rem;">(${av} av)</span></td>`;
       }).join('');
-      return `<tr style="border-bottom: 1px solid rgba(255,255,255,0.06);"><td style="padding: 6px 10px; font-weight: 600; color: #FFFFFF;">${esc(col)}</td>${cells}<td style="padding: 6px 10px; text-align: right; font-weight: 700; color: #60A5FA;">${colStock} <span style="font-size: 0.75rem; color: #94A3B8;">(${colAvail} av)</span></td></tr>`;
+      return `<tr style="border-bottom: 1px solid rgba(255,255,255,0.06);"><td style="padding: 6px 10px; font-weight: 600; color: #FFFFFF;">${esc(col)}</td>${cells}<td style="padding: 6px 10px; text-align: right; font-weight: 700; color: #F4F4F5;">${colStock} <span style="font-size: 0.75rem; color: #94A3B8;">(${colAvail} av)</span></td></tr>`;
     }).join('');
 
     return `
@@ -3304,7 +3304,7 @@ export function mountCatalogSection(section, container, context) {
               <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                 <strong style="font-size: 1rem; color: #FFF;">Slide #${index + 1}: ${esc(slide.title || 'Untitled slide')}</strong>
                 <div style="display: flex; align-items: center; gap: 6px;">
-                  <span class="hero-slide-badge" style="background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25);">
+                  <span class="hero-slide-badge" style="background: rgba(255, 255, 255, 0.08); color: #F4F4F5; border: 1px solid rgba(255, 255, 255, 0.24);">
                     ${isVid ? '16:9 Video' : '16:9 Picture'}
                   </span>
                   <span class="hero-slide-badge ${slide.is_enabled ? 'hero-badge-enabled' : 'hero-badge-disabled'}">
@@ -3456,7 +3456,7 @@ export function mountCatalogSection(section, container, context) {
                     })()}
                   </div>
                   <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; flex-wrap: wrap; gap: 8px;">
-                    <span id="col-hero-framing-badge" style="font-size: 0.75rem; color: #38BDF8; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.2); padding: 4px 10px; border-radius: 4px;">
+                    <span id="col-hero-framing-badge" style="font-size: 0.75rem; color: #F4F4F5; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.24); padding: 4px 10px; border-radius: 4px;">
                       🎯 Framing: (${slideFocalX}%, ${slideFocalY}%) · ${slideZoom}x
                     </span>
                     <button type="button" class="btn btn-secondary btn-sm" id="btn-adjust-hero-framing" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem;">
@@ -3483,7 +3483,7 @@ export function mountCatalogSection(section, container, context) {
                     })()}
                   </div>
                   <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; flex-wrap: wrap; gap: 8px;">
-                    <span id="col-hero-framing-badge" style="font-size: 0.75rem; color: #38BDF8; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.2); padding: 4px 10px; border-radius: 4px;">
+                    <span id="col-hero-framing-badge" style="font-size: 0.75rem; color: #F4F4F5; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.24); padding: 4px 10px; border-radius: 4px;">
                       🎯 Framing: (${slideFocalX}%, ${slideFocalY}%) · ${slideZoom}x
                     </span>
                     <button type="button" class="btn btn-secondary btn-sm" id="btn-adjust-hero-framing" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem;">

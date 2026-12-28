@@ -4,7 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="AlphaZee — Mobile-first storefront for minimalist apparel, heavy cotton tees, relaxed hoodies, and curated essentials." />
-    <meta name="theme-color" content="#10100E" />
+    <meta name="theme-color" content="#F3EFE6" />
+    <script>
+      (function () {
+        try {
+          var t = window.localStorage.getItem('alphazee_theme_v2');
+          document.documentElement.dataset.storefrontTheme = t === 'dark' || t === 'light' ? t : 'light';
+        } catch (e) {
+          document.documentElement.dataset.storefrontTheme = 'light';
+        }
+      })();
+    </script>
     <title>AlphaZee — Modern Apparel & Curated Essentials</title>
 
     <!-- Google Fonts: Manrope & Newsreader -->
@@ -14,6 +24,7 @@
 
     <!-- Favicon -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/logo/Modern black AZ monogram-1.png" />
   </head>
   <body>
     <div id="app"></div>

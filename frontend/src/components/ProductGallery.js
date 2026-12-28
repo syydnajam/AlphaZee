@@ -211,9 +211,9 @@ export function mountProductGallery(host, product, variantId) {
     feedback.textContent = '';
 
     if (hasShownInitial && direction !== 0) {
-      safeAnimate(mediaWrapper, { x: [direction * 20, 0], opacity: [0.45, 1] }, { duration: 0.22, ease: [0.23, 1, 0.32, 1] });
+      safeAnimate(mediaWrapper, { x: [direction * 14, 0], opacity: [0.45, 1] }, { duration: 0.18, ease: [0.23, 1, 0.32, 1] });
     } else if (hasShownInitial) {
-      safeAnimate(mediaWrapper, { opacity: [0.5, 1] }, { duration: 0.18, ease: [0.23, 1, 0.32, 1] });
+      safeAnimate(mediaWrapper, { opacity: [0.55, 1] }, { duration: 0.18, ease: [0.23, 1, 0.32, 1] });
     }
     hasShownInitial = true;
 
@@ -304,12 +304,12 @@ export function mountProductGallery(host, product, variantId) {
       if (media.length <= 1) return;
       e.preventDefault();
       const prev = index - 1 < 0 ? media.length - 1 : index - 1;
-      show(prev);
+      show(prev, { direction: -1 });
     } else if (e.key === 'ArrowRight') {
       if (media.length <= 1) return;
       e.preventDefault();
       const next = (index + 1) % media.length;
-      show(next);
+      show(next, { direction: 1 });
     } else if (e.key === 'Home') {
       if (media.length <= 1) return;
       e.preventDefault();
@@ -420,7 +420,12 @@ export function mountProductGallery(host, product, variantId) {
 
   // Thumbnail click handlers
   host.querySelectorAll('[data-gallery-index]').forEach(button => {
-    button.addEventListener('click', () => show(Number(button.dataset.galleryIndex)));
+    button.addEventListener('click', () => {
+      const nextIdx = Number(button.dataset.galleryIndex);
+      if (nextIdx === index) return;
+      const dir = nextIdx > index ? 1 : -1;
+      show(nextIdx, { direction: dir });
+    });
   });
 
   // Initial show

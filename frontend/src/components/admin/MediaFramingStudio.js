@@ -99,7 +99,7 @@ export function openFramingStudio({
             <div>
               <div style="display: flex; align-items: center; gap: 8px;">
                 <h3 style="margin: 0; font-size: 1.125rem; font-weight: 600; color: #FFFFFF;">${esc(title)}</h3>
-                <span style="font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.05em; padding: 3px 8px; border-radius: 4px; background: #1B2822; color: #38BDF8; border: 1px solid rgba(56, 189, 248, 0.25);">
+                <span style="font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.05em; padding: 3px 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: #F4F4F5; border: 1px solid rgba(255, 255, 255, 0.24);">
                   ${getRatioBadgeText()}
                 </span>
               </div>
@@ -154,7 +154,7 @@ export function openFramingStudio({
                 <!-- Crop Window (Clear area inside the active ratio frame) -->
                 <div id="crop-window-frame" style="
                   position: absolute; box-sizing: border-box;
-                  border: 2px solid #38BDF8; box-shadow: 0 0 0 1px rgba(0,0,0,0.5), inset 0 0 16px rgba(56, 189, 248, 0.15);
+                  border: 2px solid #F4F4F5; box-shadow: 0 0 0 1px rgba(0,0,0,0.5), inset 0 0 16px rgba(255, 255, 255, 0.08);
                   pointer-events: none; transition: none;
                 ">
                   <!-- Corner Crop Handles -->
@@ -182,7 +182,7 @@ export function openFramingStudio({
                   </div>
 
                   <!-- Crop Tag -->
-                  <div style="position: absolute; top: 6px; left: 8px; background: rgba(14, 23, 19, 0.85); backdrop-filter: blur(4px); padding: 2px 6px; border-radius: 4px; font-size: 0.65rem; font-weight: 600; color: #38BDF8;">
+                  <div style="position: absolute; top: 6px; left: 8px; background: rgba(14, 23, 19, 0.85); backdrop-filter: blur(4px); padding: 2px 6px; border-radius: 4px; font-size: 0.65rem; font-weight: 600; color: #F4F4F5;">
                     IN-FRAME: ${getRatioBadgeText()}
                   </div>
                 </div>
@@ -214,9 +214,9 @@ export function openFramingStudio({
               <div style="grid-column: 1 / -1;">
                 <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: #9AA39E; margin-bottom: 4px;">
                   <span>Crop Zoom Scale</span>
-                  <strong id="val-zoom" style="color: #38BDF8;">${zoom.toFixed(2)}x</strong>
+                  <strong id="val-zoom" style="color: #F4F4F5;">${zoom.toFixed(2)}x</strong>
                 </div>
-                <input type="range" id="slider-zoom" min="1.0" max="2.0" step="0.05" value="${zoom}" style="width: 100%; accent-color: #38BDF8; cursor: pointer;">
+                <input type="range" id="slider-zoom" min="1.0" max="2.0" step="0.05" value="${zoom}" style="width: 100%; accent-color: #F4F4F5; cursor: pointer;">
               </div>
             </div>
 
@@ -351,7 +351,7 @@ export function openFramingStudio({
           <div style="flex: ${viewportMode === 'both' ? '1.4' : '1'}; max-width: ${viewportMode === 'both' ? '460px' : '580px'}; display: flex; flex-direction: column; gap: 6px;">
             <div style="display: flex; align-items: center; justify-content: space-between; font-size: 0.6875rem; color: #9AA39E;">
               <span>Desktop Display (16:9 Full Screen)</span>
-              <span style="color: #38BDF8;">1920 × 1080</span>
+              <span style="color: #F4F4F5;">1920 × 1080</span>
             </div>
             <!-- Browser Mock Window -->
             <div style="border-radius: 8px; overflow: hidden; background: #0D1310; border: 1px solid #23322B; box-shadow: 0 16px 36px rgba(0,0,0,0.6);">
