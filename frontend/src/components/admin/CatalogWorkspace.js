@@ -175,6 +175,42 @@ export function mountCatalogSection(section, container, context) {
     container.innerHTML = `<div class="catalog-workspace"><p id="catalog-status" role="status" aria-live="polite"></p>${html}</div>`;
   };
   const markDirty = () => { context.setDirty(true); status('Unsaved changes.'); };
+  function showCatalogErrorModal(title, message) {
+    if (!current() || typeof document === 'undefined' || typeof document.querySelectorAll !== 'function' || typeof document.body?.appendChild !== 'function') return;
+    document.querySelectorAll('.catalog-error-backdrop').forEach(n => n.remove());
+    const backdrop = document.createElement('div');
+    backdrop.className = 'catalog-error-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-label', title || 'Error');
+    backdrop.innerHTML = `
+      <div class="catalog-error-modal">
+        <div class="catalog-error-modal-head">
+          <span class="catalog-error-modal-icon" aria-hidden="true">!</span>
+          <h3>${esc(title || 'Action Blocked')}</h3>
+        </div>
+        <p class="catalog-error-modal-body">${esc(message)}</p>
+        <div class="catalog-error-modal-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="catalog-error-modal-ok">Understood</button>
+        </div>
+      </div>
+    `;
+    const close = () => { backdrop.remove(); };
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('#catalog-error-modal-ok')?.addEventListener('click', close);
+    document.body.appendChild(backdrop);
+    backdrop.querySelector('#catalog-error-modal-ok')?.focus();
+  }
+  function showCatalogSaveToast(message) {
+    if (!current() || typeof document === 'undefined' || typeof document.querySelectorAll !== 'function' || typeof document.body?.appendChild !== 'function') return;
+    document.querySelectorAll('.catalog-save-toast').forEach(n => n.remove());
+    const toast = document.createElement('div');
+    toast.className = 'catalog-save-toast';
+    toast.setAttribute('role', 'status');
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3200);
+  }
   function fieldErrors(error) {
     container.querySelectorAll('[data-catalog-field-error]').forEach(node => node.remove());
     container.querySelectorAll('[aria-invalid]').forEach(node => node.removeAttribute('aria-invalid'));
@@ -204,7 +240,16 @@ export function mountCatalogSection(section, container, context) {
       const result = await operation();
       if (current()) await success?.(result);
       return result;
-    } catch (error) { status(catalogError(error), true); if (current()) fieldErrors(error); }
+    } catch (error) {
+      const msg = catalogError(error);
+      status(msg, true);
+      if (current()) {
+        fieldErrors(error);
+        const firstInvalid = container.querySelector('[aria-invalid="true"]');
+        firstInvalid?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        showCatalogErrorModal('Could Not Save Product', msg);
+      }
+    }
     finally { busy = false; controls.forEach(([node, disabled]) => { node.disabled = disabled; }); if (current()) container.setAttribute('aria-busy', 'false'); }
   }
   function bind(id, fn) { query(id)?.addEventListener('click', fn); }
@@ -1058,12 +1103,28 @@ export function mountCatalogSection(section, container, context) {
       loadAssets(),
     ]);
     if (!current()) return;
-    const activeVendors = (supData?.suppliers || []).filter(s => s.status === 'active' && s.supplier_type !== 'alphazee_internal');
+    const allExternalVendors = (supData?.suppliers || []).filter(s => s.supplier_type !== 'alphazee_internal');
+    const activeVendors = allExternalVendors.filter(s => s.status === 'active');
     const vendorsForSelect = [...activeVendors];
-    if (context.createForVendor && String(product.vendor_id || '') === String(context.createForVendor.id) && !vendorsForSelect.some(v => String(v.id) === String(context.createForVendor.id))) {
-      vendorsForSelect.unshift(context.createForVendor);
+    if (product.vendor_id && !vendorsForSelect.some(v => String(v.id) === String(product.vendor_id))) {
+      const assignedVendor = allExternalVendors.find(v => String(v.id) === String(product.vendor_id));
+      if (assignedVendor) {
+        vendorsForSelect.unshift(assignedVendor);
+      } else if (context.createForVendor && String(product.vendor_id) === String(context.createForVendor.id)) {
+        vendorsForSelect.unshift(context.createForVendor);
+      } else {
+        vendorsForSelect.unshift({ id: product.vendor_id, name: 'Assigned Vendor', slug: String(product.vendor_id).slice(0, 8) });
+      }
     }
     const vendorOptions = vendorsForSelect.map(v => `<option value="${esc(v.id)}" ${String(product.vendor_id || '') === String(v.id) ? 'selected' : ''}>${esc(v.name)} (${esc(v.slug || v.id)})</option>`).join('');
+    const lockedSource = product.stock_management_source || 'alphazee_managed';
+    const lockedVendorId = product.vendor_id ? String(product.vendor_id) : '';
+    const isVendorLocked = Boolean(
+      product.id && lockedSource === 'vendor_managed' && lockedVendorId
+    );
+    const vendorLockReason = product.status === 'published'
+      ? 'Vendor assignment cannot be changed while this product is live (published). Inventory balances, active holds, and supplier settlement ledgers are tied to the current vendor.'
+      : 'This product is already assigned to a vendor and cannot be reassigned to another vendor or switched to AlphaZee Internal. Create a new product under the new vendor instead.';
 
     currentProduct = product; links = (product.media || []).map(link => ({ ...link, asset_id: link.asset.id }));
     context.setDirty(false);
@@ -1164,7 +1225,7 @@ export function mountCatalogSection(section, container, context) {
         </div>
       </div>
 
-      <form id="catalog-product-form" class="catalog-edit-form">
+      <form id="catalog-product-form" class="catalog-edit-form" novalidate>
         <fieldset ${archived ? 'disabled' : ''} class="catalog-edit-fieldset">
 
           <!-- Card 1: Basic Information (Row by row) -->
@@ -1221,16 +1282,20 @@ export function mountCatalogSection(section, container, context) {
               </div>
 
               <div class="form-row">
-                <label class="section-sublabel">Who manages this product's inventory?</label>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                  <label class="section-sublabel" style="margin-bottom: 0;">Who manages this product's inventory?</label>
+                  ${isVendorLocked ? `<span class="vendor-lock-badge" title="Vendor assignment is locked">Vendor locked</span>` : ''}
+                </div>
+                ${isVendorLocked ? `<p class="field-help-text" style="margin: 6px 0 8px;">You can edit title, price, variants, and media freely. Vendor assignment is locked to protect inventory and payout ledgers.</p>` : ''}
                 <div class="stock-source-options">
-                  <label class="stock-source-card ${(product.stock_management_source || 'alphazee_managed') === 'alphazee_managed' ? 'is-selected' : ''}">
+                  <label class="stock-source-card ${(product.stock_management_source || 'alphazee_managed') === 'alphazee_managed' ? 'is-selected' : ''} ${isVendorLocked ? 'is-locked' : ''}">
                     <input type="radio" name="stock_management_source" value="alphazee_managed" ${(product.stock_management_source || 'alphazee_managed') === 'alphazee_managed' ? 'checked' : ''} id="source-alphazee">
                     <div class="source-card-content">
                       <strong class="source-card-title">AlphaZee Internal</strong>
                       <span class="source-card-desc">Stock counted and held directly in-house without an external vendor.</span>
                     </div>
                   </label>
-                  <label class="stock-source-card ${product.stock_management_source === 'vendor_managed' ? 'is-selected' : ''}">
+                  <label class="stock-source-card ${product.stock_management_source === 'vendor_managed' ? 'is-selected' : ''} ${isVendorLocked ? 'is-locked' : ''}">
                     <input type="radio" name="stock_management_source" value="vendor_managed" ${product.stock_management_source === 'vendor_managed' ? 'checked' : ''} id="source-vendor">
                     <div class="source-card-content">
                       <strong class="source-card-title">Vendor Shop</strong>
@@ -1240,7 +1305,7 @@ export function mountCatalogSection(section, container, context) {
                 </div>
                 <div id="vendor-selection-wrapper" style="display: ${product.stock_management_source === 'vendor_managed' ? 'block' : 'none'}; margin-top: 12px;">
                   <label>Assigned Vendor Shop
-                    <select name="vendor_id" id="catalog-vendor-id" class="vendor-select-dropdown">
+                    <select name="vendor_id" id="catalog-vendor-id" class="vendor-select-dropdown ${isVendorLocked ? 'is-locked' : ''}">
                       <option value="">-- Choose active vendor shop --</option>
                       ${vendorOptions}
                     </select>
@@ -1391,6 +1456,19 @@ export function mountCatalogSection(section, container, context) {
     const vendorWrapper = query('#vendor-selection-wrapper');
     const vendorSelect = query('#catalog-vendor-id');
     const updateVendorVisibility = () => {
+      if (isVendorLocked) {
+        const nextSource = sourceVendor?.checked ? 'vendor_managed' : 'alphazee_managed';
+        if (nextSource !== lockedSource) {
+          if (sourceAlphazee) sourceAlphazee.checked = lockedSource === 'alphazee_managed';
+          if (sourceVendor) sourceVendor.checked = lockedSource === 'vendor_managed';
+          if (vendorWrapper) vendorWrapper.style.display = lockedSource === 'vendor_managed' ? 'block' : 'none';
+          if (vendorSelect) vendorSelect.value = lockedVendorId;
+          query('#source-alphazee')?.closest('.stock-source-card')?.classList.toggle('is-selected', lockedSource === 'alphazee_managed');
+          query('#source-vendor')?.closest('.stock-source-card')?.classList.toggle('is-selected', lockedSource === 'vendor_managed');
+          showCatalogErrorModal('Vendor Assignment Locked', vendorLockReason);
+          return;
+        }
+      }
       const isVendor = sourceVendor?.checked;
       if (vendorWrapper) {
         vendorWrapper.style.display = isVendor ? 'block' : 'none';
@@ -1404,6 +1482,12 @@ export function mountCatalogSection(section, container, context) {
     };
     sourceAlphazee?.addEventListener('change', updateVendorVisibility);
     sourceVendor?.addEventListener('change', updateVendorVisibility);
+    vendorSelect?.addEventListener('change', () => {
+      if (isVendorLocked && String(vendorSelect.value || '') !== lockedVendorId) {
+        vendorSelect.value = lockedVendorId;
+        showCatalogErrorModal('Vendor Assignment Locked', vendorLockReason);
+      }
+    });
     bind('#catalog-back-products', () => { if (context.canLeave()) action(products); });
     if (typeof context.onReturn === 'function') {
       bind('#catalog-return-caller', () => { if (context.canLeave()) context.onReturn(); });
@@ -1469,6 +1553,11 @@ export function mountCatalogSection(section, container, context) {
 
         const selectedColIds = [...form.querySelectorAll('input[name="collection_ids"]')].map(cb => cb.value);
         const fields = Object.fromEntries(['title', 'slug', 'badge', 'description', 'short_description', 'material', 'care', 'sizing'].map(name => [name, value(form, name).trim() || null]));
+        if (!fields.title) {
+          form.querySelector('[name="title"]')?.setAttribute('aria-invalid', 'true');
+          form.querySelector('[name="title"]')?.focus();
+          throw new Error('Product title is required before saving.');
+        }
         if (productSlugCtl.isAuto()) fields.slug = null;
         fields.collection_ids = selectedColIds;
         fields.collection_id = selectedColIds[0] || null;
@@ -1477,11 +1566,18 @@ export function mountCatalogSection(section, container, context) {
         fields.hero_order = product.hero_order ?? null;
         fields.hero_benefit = product.hero_benefit ?? null;
         fields.variants = [...query('#catalog-variants').querySelectorAll('.catalog-variant')].map(collectVariant);
-        const sourceVal = form.querySelector('input[name="stock_management_source"]:checked')?.value || 'alphazee_managed';
+        const sourceVal = isVendorLocked
+          ? lockedSource
+          : (form.querySelector('input[name="stock_management_source"]:checked')?.value || 'alphazee_managed');
         fields.stock_management_source = sourceVal;
         if (sourceVal === 'vendor_managed') {
-          const rawVid = form.querySelector('[name="vendor_id"]')?.value?.trim();
-          fields.vendor_id = rawVid || null;
+          const rawVid = isVendorLocked
+            ? lockedVendorId
+            : form.querySelector('[name="vendor_id"]')?.value?.trim();
+          if (!rawVid) {
+            throw new Error('Please choose an active vendor shop before saving.');
+          }
+          fields.vendor_id = rawVid;
         } else {
           fields.vendor_id = null;
         }
@@ -1499,7 +1595,7 @@ export function mountCatalogSection(section, container, context) {
         const untouchedLegacyMedia = currentProduct.image_url && !currentProduct.media?.length && !mediaItems.length;
         return api.updateOwnerProduct(currentProduct.id, { ...fields, expected_version: currentProduct.edit_version,
           ...(!untouchedLegacyMedia ? { media: mediaItems } : {}) });
-      }, async saved => { await editProduct(saved); status('Product and media saved.'); });
+      }, async saved => { await editProduct(saved); status('Product and media saved.'); showCatalogSaveToast('Product saved ✓'); });
     });
     for (const [id, transition] of [['#catalog-publish', product.status === 'published' ? 'unpublish' : 'publish'], ['#catalog-archive', 'archive'], ['#catalog-restore', 'restore']]) {
       bind(id, () => {

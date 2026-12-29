@@ -238,11 +238,11 @@ def test_product_reassignment_blocked_while_held(db_session, test_collection, ve
     )
     with pytest.raises(CatalogError) as exc_info:
         edit_product(db_session, product.id, update_cmd)
-    assert exc_info.value.detail["code"] == "reassignment_blocked"
+    assert exc_info.value.detail["code"] == "vendor_locked_assigned"
 
 
 def test_product_reassignment_permitted_when_no_holds(db_session, test_collection, vendor_a, vendor_b):
-    """Product reassignment succeeds when no holds exist, cleanly switching variant supplier mappings."""
+    """Assigned vendor cannot be reassigned even when no holds exist; non-vendor edits still succeed."""
     prod_cmd = ProductCreate(
         title="Transferable Hoodie",
         slug=f"transferable-hoodie-{uuid.uuid4().hex[:6]}",
@@ -257,18 +257,29 @@ def test_product_reassignment_permitted_when_no_holds(db_session, test_collectio
     db_session.flush()
     variant = product.variants[0]
 
-    # Reassign to vendor_b
+    # Reassigning to vendor_b is blocked
     update_cmd = ProductUpdate(
         expected_version=product.edit_version,
         stock_management_source="vendor_managed",
         vendor_id=vendor_b.id,
     )
-    updated = edit_product(db_session, product.id, update_cmd)
+    with pytest.raises(CatalogError) as exc_info:
+        edit_product(db_session, product.id, update_cmd)
+    assert exc_info.value.detail["code"] == "vendor_locked_assigned"
+
+    # Non-vendor edit keeping vendor_a succeeds cleanly
+    edit_ok = ProductUpdate(
+        expected_version=product.edit_version,
+        title="Transferable Hoodie Updated",
+        stock_management_source="vendor_managed",
+        vendor_id=vendor_a.id,
+    )
+    updated = edit_product(db_session, product.id, edit_ok)
     db_session.flush()
+    assert updated.vendor_id == vendor_a.id
+    assert updated.title == "Transferable Hoodie Updated"
 
-    assert updated.vendor_id == vendor_b.id
-
-    # Verify active supplier mapping is now vendor_b
+    # Verify active supplier mapping remains vendor_a
     active_sv = db_session.scalar(
         select(SupplierVariant).where(
             SupplierVariant.variant_id == variant.id,
@@ -276,7 +287,7 @@ def test_product_reassignment_permitted_when_no_holds(db_session, test_collectio
         )
     )
     assert active_sv is not None
-    assert active_sv.supplier_id == vendor_b.id
+    assert active_sv.supplier_id == vendor_a.id
 
 
 def test_alphazee_owned_stock_resale_skips_supplier_liability(db_session, test_collection, vendor_a):

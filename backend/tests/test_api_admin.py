@@ -351,17 +351,39 @@ def test_admin_supplier_crud_and_variant_cost_assignment(admin_client, db_sessio
     product = admin_client.get(f"/api/v1/admin/products/{setup['product'].id}").json()
     reassigned = admin_client.post(f"/api/v1/admin/products/{setup['product'].id}", json={
         'expected_version': product['edit_version'], 'stock_management_source': 'vendor_managed', 'vendor_id': sup_id})
-    assert reassigned.status_code == 200, reassigned.text
-    assign_res = admin_client.post(f"/api/v1/admin/suppliers/{sup_id}/variants", json=assign_payload)
-    assert assign_res.status_code == 200
+    assert reassigned.status_code == 409, reassigned.text
+    assert reassigned.json()['detail']['code'] in {'vendor_locked_live', 'vendor_locked_assigned'}
+
+    # Creating a new product assigned to sup_id allows updating its supplier variant cost.
+    created_prod = admin_client.post('/api/v1/admin/products', json={
+        'title': 'Supplier Assigned Tee',
+        'stock_management_source': 'vendor_managed',
+        'vendor_id': sup_id,
+        'variants': [{
+            'sku': f'SKU-NEW-{sup_id[:6]}',
+            'size': 'M',
+            'color': 'Black',
+            'price_minor': 290000,
+            'is_active': True,
+        }],
+    })
+    assert created_prod.status_code == 201, created_prod.text
+    new_var_id = created_prod.json()['variants'][0]['id']
+    new_assign_payload = {
+        "variant_id": new_var_id,
+        "supplier_cost_minor": 175000,
+        "active": True,
+    }
+    assign_res = admin_client.post(f"/api/v1/admin/suppliers/{sup_id}/variants", json=new_assign_payload)
+    assert assign_res.status_code == 200, assign_res.text
     assign_data = assign_res.json()
     assert assign_data["supplier_id"] == sup_id
-    assert assign_data["variant_id"] == var_id
+    assert assign_data["variant_id"] == new_var_id
     assert assign_data["supplier_cost_minor"] == 175000
     assert assign_data["active"] is True
     persisted = admin_client.get('/api/v1/admin/catalog/variants')
     assert persisted.status_code == 200
-    mapped = next(item for item in persisted.json() if item['id'] == var_id)
+    mapped = next(item for item in persisted.json() if item['id'] == new_var_id)
     assert mapped['active_supplier_id'] == sup_id
     assert mapped['supplier_cost_minor'] == 175000
 

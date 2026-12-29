@@ -180,25 +180,51 @@ def apply_product(db: Session, product, data, *, actor_user_id: uuid.UUID | None
     new_source = data.get('stock_management_source')
     new_vendor_id = data.get('vendor_id')
 
+    current_source = getattr(product, 'stock_management_source', None)
+    current_vendor_id = getattr(product, 'vendor_id', None)
+    is_create = current_source is None
+    norm_new_vendor = str(new_vendor_id) if new_vendor_id is not None else None
+    norm_curr_vendor = str(current_vendor_id) if current_vendor_id is not None else None
+
+    is_reassignment = (not is_create) and (
+        (new_source is not None and new_source != current_source) or
+        (
+            (new_source == 'vendor_managed' or (new_source is None and current_source == 'vendor_managed'))
+            and 'vendor_id' in data
+            and norm_new_vendor != norm_curr_vendor
+        )
+    )
+
+    # Strict vendor lock: once a product is assigned to a vendor, it cannot be changed to another vendor or to AlphaZee Internal
+    if is_reassignment and current_source == 'vendor_managed' and current_vendor_id is not None:
+        if product.status == 'published':
+            raise CatalogError(
+                'vendor_locked_live',
+                'Vendor assignment cannot be changed while this product is live (published). Inventory balances, active holds, and supplier settlement ledgers are tied to the current vendor.',
+                409,
+                fields=[{'field': 'vendor_id', 'code': 'vendor_locked_live', 'message': 'Vendor is locked while product is live.'}],
+            )
+        raise CatalogError(
+            'vendor_locked_assigned',
+            'This product is already assigned to a vendor and cannot be reassigned to another vendor or switched to AlphaZee Internal. Create a new product under the new vendor instead.',
+            409,
+            fields=[{'field': 'vendor_id', 'code': 'vendor_locked_assigned', 'message': 'Assigned vendor cannot be changed.'}],
+        )
+
     if new_source == 'vendor_managed':
         if not new_vendor_id:
             raise CatalogError('vendor_required', 'An active vendor must be selected for vendor-managed stock', 422,
                                fields=[{'field': 'vendor_id', 'code': 'required', 'message': 'Choose an active shop'}])
         from app.models.suppliers import Supplier
         vendor = db.get(Supplier, new_vendor_id)
-        if not vendor or vendor.status != 'active' or vendor.supplier_type != 'external_vendor':
-            raise CatalogError('invalid_vendor', 'Selected vendor does not exist or is not active', 422,
+        if not vendor or vendor.supplier_type != 'external_vendor':
+            raise CatalogError('invalid_vendor', 'Selected vendor does not exist', 422,
+                               fields=[{'field': 'vendor_id', 'code': 'invalid', 'message': 'Choose an active shop'}])
+        if (is_create or is_reassignment) and vendor.status != 'active':
+            raise CatalogError('invalid_vendor', 'Selected vendor is not active', 422,
                                fields=[{'field': 'vendor_id', 'code': 'invalid', 'message': 'Choose an active shop'}])
     elif new_source == 'alphazee_managed':
         data['vendor_id'] = None
-
-    # Reassignment guard: if product already has an id and stock responsibility changes
-    current_source = getattr(product, 'stock_management_source', None)
-    current_vendor_id = getattr(product, 'vendor_id', None)
-    is_reassignment = current_source is not None and (
-        (new_source is not None and new_source != current_source) or
-        (new_vendor_id is not None and new_vendor_id != current_vendor_id)
-    )
     if is_reassignment and product.id:
         from app.models.inventory import StockReservation, SupplierVariant
         from app.queries.stock_rules import holding_predicate
