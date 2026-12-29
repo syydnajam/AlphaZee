@@ -67,6 +67,20 @@ export function initVendorPortal() {
   let stockStream = null;
   const drafts = new VendorCountDrafts();
   const previousOverflow = document.body.style.overflow;
+  const emptyOnboardingDraft = () => ({
+    contact_person: '',
+    cnic: '',
+    ntn: '',
+    email: '',
+    warehouse_address: '',
+    city: '',
+    lead_time_days: '2',
+    bank_name: '',
+    account_title: '',
+    iban: '',
+    terms_accepted: false,
+  });
+  let onboardingDraft = emptyOnboardingDraft();
 
   function closeModal() {
     if (saving) return;
@@ -105,6 +119,7 @@ export function initVendorPortal() {
     saving = false;
     refreshing = false;
     drafts.clear();
+    onboardingDraft = emptyOnboardingDraft();
     stockRequest++;
     activeModal = null;
     stockItems = [];
@@ -138,7 +153,7 @@ export function initVendorPortal() {
 
   async function loadStock({ quiet = false } = {}) {
     quiet = quiet || Boolean(activeModal);
-    if (!session || destroyed || saving || quiet && refreshing) return;
+    if (!session || session.onboarding_status === 'pending_profile' || destroyed || saving || quiet && refreshing) return;
     refreshing = true;
     const actor = session;
     const request = ++stockRequest;
@@ -156,7 +171,11 @@ export function initVendorPortal() {
       if (quiet) notice = 'Could not refresh stock. Your pending edits are kept; use Refresh stock to retry.';
       else errorMsg = err.message || 'Failed to load stock list';
     } finally {
-      if (request === stockRequest && session === actor && !destroyed) { refreshing = false; isLoading = false; if (!activeModal) render(); }
+      if (request === stockRequest && session === actor && !destroyed) {
+        refreshing = false;
+        isLoading = false;
+        if (!activeModal && session.onboarding_status !== 'pending_profile') render();
+      }
     }
   }
 
@@ -366,6 +385,7 @@ export function initVendorPortal() {
         stockItems = [];
         searchQuery = ''; page = 1; totalItems = 0;
         notice = '';
+        onboardingDraft = emptyOnboardingDraft();
         render();
       }
     });
@@ -396,19 +416,19 @@ export function initVendorPortal() {
           <div class="vp-onboard-grid">
             <div class="vp-form-group">
               <label for="vp-contact-person" class="vp-form-label">Contact Person Name *</label>
-              <input type="text" id="vp-contact-person" class="vp-input" required placeholder="e.g. Muhammad Usman" autocomplete="name" />
+              <input type="text" id="vp-contact-person" class="vp-input" required placeholder="e.g. Muhammad Usman" autocomplete="name" value="${escapeHtml(onboardingDraft.contact_person)}" />
             </div>
             <div class="vp-form-group">
               <label for="vp-cnic" class="vp-form-label">CNIC / National Identity *</label>
-              <input type="text" id="vp-cnic" class="vp-input" required placeholder="42101-1234567-1" autocomplete="off" />
+              <input type="text" id="vp-cnic" class="vp-input" required placeholder="42101-1234567-1" autocomplete="off" value="${escapeHtml(onboardingDraft.cnic)}" />
             </div>
             <div class="vp-form-group">
               <label for="vp-ntn" class="vp-form-label">NTN / Tax Number (Optional)</label>
-              <input type="text" id="vp-ntn" class="vp-input" placeholder="e.g. 1234567-8" autocomplete="off" />
+              <input type="text" id="vp-ntn" class="vp-input" placeholder="e.g. 1234567-8" autocomplete="off" value="${escapeHtml(onboardingDraft.ntn)}" />
             </div>
             <div class="vp-form-group">
               <label for="vp-email" class="vp-form-label">Official Email (Optional)</label>
-              <input type="email" id="vp-email" class="vp-input" placeholder="vendor@alphazee.pk" autocomplete="email" />
+              <input type="email" id="vp-email" class="vp-input" placeholder="vendor@alphazee.pk" autocomplete="email" value="${escapeHtml(onboardingDraft.email)}" />
             </div>
           </div>
 
@@ -416,15 +436,15 @@ export function initVendorPortal() {
           <div class="vp-onboard-grid">
             <div class="vp-form-group vp-col-span-2">
               <label for="vp-warehouse-address" class="vp-form-label">Warehouse / Dispatch Pickup Address *</label>
-              <textarea id="vp-warehouse-address" class="vp-input" rows="2" required placeholder="Plot #, Street, Industrial Area / Market" style="resize: vertical;"></textarea>
+              <textarea id="vp-warehouse-address" class="vp-input" rows="2" required placeholder="Plot #, Street, Industrial Area / Market" style="resize: vertical;">${escapeHtml(onboardingDraft.warehouse_address)}</textarea>
             </div>
             <div class="vp-form-group">
               <label for="vp-city" class="vp-form-label">City *</label>
-              <input type="text" id="vp-city" class="vp-input" required placeholder="e.g. Karachi" />
+              <input type="text" id="vp-city" class="vp-input" required placeholder="e.g. Karachi" value="${escapeHtml(onboardingDraft.city)}" />
             </div>
             <div class="vp-form-group">
               <label for="vp-lead-time" class="vp-form-label">Dispatch Lead Time (Days) *</label>
-              <input type="number" id="vp-lead-time" class="vp-input" required min="1" max="14" value="2" />
+              <input type="number" id="vp-lead-time" class="vp-input" required min="1" max="14" value="${escapeHtml(onboardingDraft.lead_time_days)}" />
             </div>
           </div>
 
@@ -432,20 +452,20 @@ export function initVendorPortal() {
           <div class="vp-onboard-grid">
             <div class="vp-form-group">
               <label for="vp-bank-name" class="vp-form-label">Bank Name *</label>
-              <input type="text" id="vp-bank-name" class="vp-input" required placeholder="e.g. Meezan Bank / Bank Alfalah" />
+              <input type="text" id="vp-bank-name" class="vp-input" required placeholder="e.g. Meezan Bank / Bank Alfalah" value="${escapeHtml(onboardingDraft.bank_name)}" />
             </div>
             <div class="vp-form-group">
               <label for="vp-bank-title" class="vp-form-label">Account Title *</label>
-              <input type="text" id="vp-bank-title" class="vp-input" required placeholder="Account title as per cheque" />
+              <input type="text" id="vp-bank-title" class="vp-input" required placeholder="Account title as per cheque" value="${escapeHtml(onboardingDraft.account_title)}" />
             </div>
             <div class="vp-form-group vp-col-span-2">
               <label for="vp-bank-iban" class="vp-form-label">Bank IBAN (24 Characters) *</label>
-              <input type="text" id="vp-bank-iban" class="vp-input" required placeholder="PK36MEZN0000001234567890" maxlength="34" style="font-family: monospace; letter-spacing: 0.05em;" />
+              <input type="text" id="vp-bank-iban" class="vp-input" required placeholder="PK36MEZN0000001234567890" maxlength="34" style="font-family: monospace; letter-spacing: 0.05em;" value="${escapeHtml(onboardingDraft.iban)}" />
             </div>
           </div>
 
           <div class="vp-terms-row">
-            <input type="checkbox" id="vp-terms-accept" required />
+            <input type="checkbox" id="vp-terms-accept" required ${onboardingDraft.terms_accepted ? 'checked' : ''} />
             <label for="vp-terms-accept">
               I certify that all details submitted are accurate and that all merchandise supplied to AlphaZee will strictly match sample quality standards and pass the mandatory 7-day inspection window before settlement payout.
             </label>
@@ -464,8 +484,27 @@ export function initVendorPortal() {
     const errBox = wrap.querySelector('#vp-onboard-error');
     const submitBtn = wrap.querySelector('#vp-btn-submit-onboard');
 
+    const syncDraft = () => {
+      onboardingDraft = {
+        contact_person: form.querySelector('#vp-contact-person').value,
+        cnic: form.querySelector('#vp-cnic').value,
+        ntn: form.querySelector('#vp-ntn').value,
+        email: form.querySelector('#vp-email').value,
+        warehouse_address: form.querySelector('#vp-warehouse-address').value,
+        city: form.querySelector('#vp-city').value,
+        lead_time_days: form.querySelector('#vp-lead-time').value,
+        bank_name: form.querySelector('#vp-bank-name').value,
+        account_title: form.querySelector('#vp-bank-title').value,
+        iban: form.querySelector('#vp-bank-iban').value,
+        terms_accepted: Boolean(form.querySelector('#vp-terms-accept').checked),
+      };
+    };
+    form.addEventListener('input', syncDraft);
+    form.addEventListener('change', syncDraft);
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      syncDraft();
       errBox.style.display = 'none';
       submitBtn.disabled = true;
       submitBtn.textContent = 'Saving Profile & Verifying...';
@@ -479,13 +518,16 @@ export function initVendorPortal() {
         city: form.querySelector('#vp-city').value.trim(),
         lead_time_days: parseInt(form.querySelector('#vp-lead-time').value, 10) || 2,
         bank_name: form.querySelector('#vp-bank-name').value.trim(),
-        bank_account_title: form.querySelector('#vp-bank-title').value.trim(),
-        bank_iban: form.querySelector('#vp-bank-iban').value.trim(),
+        account_title: form.querySelector('#vp-bank-title').value.trim(),
+        iban: form.querySelector('#vp-bank-iban').value.trim(),
+        terms_accepted: Boolean(form.querySelector('#vp-terms-accept').checked),
       };
 
       try {
-        await updateVendorProfile(payload);
-        session.onboarding_status = 'active';
+        const updatedSession = await updateVendorProfile(payload);
+        session = { ...session, ...updatedSession, onboarding_status: updatedSession?.onboarding_status || 'active' };
+        onboardingDraft = emptyOnboardingDraft();
+        ensureStockStream();
         await loadStock();
         render();
       } catch (err) {
@@ -1073,7 +1115,7 @@ export function initVendorPortal() {
   }
 
   checkAuthAndLoad();
-  const refreshVisible = () => { if (session && !saving && !isLoading && !refreshing && !activeModal && document.visibilityState !== 'hidden') loadStock({ quiet: true }); };
+  const refreshVisible = () => { if (session && session.onboarding_status !== 'pending_profile' && !saving && !isLoading && !refreshing && !activeModal && document.visibilityState !== 'hidden') loadStock({ quiet: true }); };
   const storageRefresh = event => { if (event.key === 'alphazee_catalog_changed') refreshVisible(); };
   const poll = window.setInterval(refreshVisible, 30000);
   window.addEventListener('focus', refreshVisible);
