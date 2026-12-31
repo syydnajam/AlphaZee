@@ -834,6 +834,7 @@ class Deployer:
                 self.recover_rolling()
                 raise
             atomic_json(directory / 'success.json', release)
+            self.cleanup_unused_docker_artifacts()
             return
         try:
             self.activate(release)
@@ -844,10 +845,19 @@ class Deployer:
         atomic_json(self.state / 'previous.json', previous)
         atomic_json(self.state / 'current.json', release)
         atomic_json(directory / 'success.json', release)
-        try:
-            run(['docker', 'image', 'prune', '-f'])
-        except Exception:
-            pass
+        self.cleanup_unused_docker_artifacts()
+
+    @staticmethod
+    def cleanup_unused_docker_artifacts():
+        """Remove old unused Docker images and build cache after a successful release."""
+        for cmd in (
+            ['docker', 'image', 'prune', '-af'],
+            ['docker', 'builder', 'prune', '-af'],
+        ):
+            try:
+                run(cmd)
+            except Exception:
+                pass
 
 
 def main():
