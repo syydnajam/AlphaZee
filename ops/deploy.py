@@ -834,7 +834,10 @@ class Deployer:
                 self.recover_rolling()
                 raise
             atomic_json(directory / 'success.json', release)
-            self.cleanup_unused_docker_artifacts()
+            self.cleanup_unused_docker_artifacts(keep_images={
+                release.get('api'), release.get('web'),
+                previous.get('api'), previous.get('web'),
+            })
             return
         try:
             self.activate(release)
@@ -845,17 +848,53 @@ class Deployer:
         atomic_json(self.state / 'previous.json', previous)
         atomic_json(self.state / 'current.json', release)
         atomic_json(directory / 'success.json', release)
-        self.cleanup_unused_docker_artifacts()
+        self.cleanup_unused_docker_artifacts(keep_images={
+            release.get('api'), release.get('web'),
+            previous.get('api'), previous.get('web'),
+        })
 
     @staticmethod
-    def cleanup_unused_docker_artifacts():
-        """Remove old unused Docker images and build cache after a successful release."""
+    def cleanup_unused_docker_artifacts(keep_images=None):
+        """Prune build cache and old app images, keeping current + 1 previous release."""
+        keep_refs = {ref for ref in (keep_images or ()) if isinstance(ref, str) and ref}
+        keep_ids = set()
+        for ref in keep_refs:
+            try:
+                img_id = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref])
+                if img_id:
+                    keep_ids.add(img_id)
+            except Exception:
+                pass
         for cmd in (
-            ['docker', 'image', 'prune', '-af'],
+            ['docker', 'image', 'prune', '-f'],
             ['docker', 'builder', 'prune', '-af'],
         ):
             try:
                 run(cmd)
+            except Exception:
+                pass
+        try:
+            listing = run(['docker', 'image', 'ls', '--digests', '--format', '{{.Repository}}\t{{.Digest}}\t{{.ID}}'])
+        except Exception:
+            return
+        for line in listing.splitlines():
+            parts = line.split('\t')
+            if len(parts) != 3:
+                continue
+            repo, digest, short_id = parts
+            if not (repo.startswith('ghcr.io/') and (repo.endswith('/alphazee-api') or repo.endswith('/alphazee-web'))):
+                continue
+            ref = f'{repo}@{digest}' if digest and digest != '<none>' else short_id
+            if ref in keep_refs:
+                continue
+            try:
+                full_id = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref])
+            except Exception:
+                full_id = ''
+            if full_id and full_id in keep_ids:
+                continue
+            try:
+                run(['docker', 'image', 'rm', ref])
             except Exception:
                 pass
 
