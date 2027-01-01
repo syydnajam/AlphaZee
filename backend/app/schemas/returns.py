@@ -144,6 +144,18 @@ class OrderReturnResponseSchema(BaseModel):
 class AdminOrderReturnResponse(OrderReturnResponseSchema):
     refund_adjustment: RefundAdjustmentRequest | None = None
     refund_adjusted_by_id: uuid.UUID | None = None
+    order_number: Optional[str] = None
+    customer_id: Optional[uuid.UUID] = None
+    customer_name: Optional[str] = None
+    product_title: Optional[str] = None
+    variant_sku: Optional[str] = None
+    variant_size: Optional[str] = None
+    variant_color: Optional[str] = None
+    coupon_code_snapshot: Optional[str] = None
+    line_gross_minor: int = 0
+    line_prorated_discount_minor: int = 0
+    eligible_merchandise_refund_minor: int = 0
+    restocked_cost_minor: int = 0
 
     @classmethod
     def from_return(cls, ret: Any) -> 'AdminOrderReturnResponse':
@@ -154,4 +166,28 @@ class AdminOrderReturnResponse(OrderReturnResponseSchema):
                 reason=ret.refund_adjustment_reason,
             )
             response.refund_adjusted_by_id = ret.refund_adjusted_by_id
+        order = getattr(ret, 'order', None)
+        line = next((l for l in getattr(order, 'lines', []) if l.id == ret.order_line_id), None) if order is not None else None
+        if order is not None:
+            response.order_number = order.order_number
+            response.customer_id = order.customer_id
+            response.customer_name = order.customer_name
+            response.coupon_code_snapshot = order.coupon_code_snapshot
+        if line is not None:
+            response.product_title = line.product_title_snapshot
+            response.variant_sku = line.variant_sku_snapshot
+            response.variant_size = line.variant_size_snapshot
+            response.variant_color = line.variant_color_snapshot
+            qty = ret.quantity or line.quantity or 1
+            unit_gross = line.unit_price_minor or 0
+            response.line_gross_minor = unit_gross * qty
+            if order is not None:
+                from app.services.returns import _net_merchandise_value
+                line_net = _net_merchandise_value(order, line)
+                eligible = line_net * qty // max(1, line.quantity)
+                response.eligible_merchandise_refund_minor = eligible
+                response.line_prorated_discount_minor = max(0, response.line_gross_minor - eligible)
+            else:
+                response.eligible_merchandise_refund_minor = response.line_gross_minor
+        response.restocked_cost_minor = int(getattr(ret, 'restocked_cost_minor', None) or 0)
         return response

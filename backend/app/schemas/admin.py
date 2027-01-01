@@ -77,6 +77,10 @@ class AdminOrderListResponse(BaseModel):
     page: int
     page_size: int
     hold_review_total: int = 0
+    filtered_booked_minor: int = 0
+    filtered_discount_minor: int = 0
+    filtered_delivered_minor: int = 0
+    filtered_rto_count: int = 0
 
 
 class AdminOrderLineDetailSchema(OrderLineResponseSchema):
@@ -148,6 +152,13 @@ class AdminOrderDetailResponse(OrderResponseSchema):
     payment_fraud_alerts: list[PaymentFraudAlertItem] = Field(default_factory=list)
     total_acquisition_cost_minor: int = 0
     estimated_contribution_minor: int = 0
+    outbound_shipping_cost_minor: int = 0
+    rto_courier_cost_minor: int = 0
+    extra_return_freight_minor: int = 0
+    damaged_writeoff_minor: int = 0
+    refunded_sales_minor: int = 0
+    returned_cogs_minor: int = 0
+    attributed_overhead_minor: int = 0
 
 
 class SupplierCreateRequest(BaseModel):
@@ -473,6 +484,10 @@ class MarketingAttributionItemSchema(BaseModel):
     formatted_revenue: str
     discount_minor: int
     formatted_discount: str
+    delivered_orders_count: int = 0
+    delivered_revenue_minor: int = 0
+    formatted_delivered_revenue: str = "PKR 0"
+    rto_orders_count: int = 0
 
 
 class MarketingAttributionResponseSchema(BaseModel):

@@ -4,6 +4,9 @@ analytics.py — Financial profit & loss calculation, COGS aggregation, and unit
 
 from __future__ import annotations
 
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Optional
+
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
@@ -11,6 +14,7 @@ from app.models.orders import Order, OrderLine
 from app.models.returns import OrderReturn
 from app.models.shipments import Shipment
 from app.models.inventory import StockReservation
+from app.services.financial_report import KARACHI_TZ
 
 
 def get_profit_loss_summary(db: Session) -> dict:
@@ -166,10 +170,23 @@ def get_profit_loss_summary(db: Session) -> dict:
     }
 
 
-def get_marketing_attribution_summary(db: Session) -> list[dict]:
+def get_marketing_attribution_summary(
+    db: Session,
+    *,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+) -> list[dict]:
     """
-    Aggregate orders, revenue, discounts, and performance by marketing UTM campaign/source.
+    Aggregate orders, booked vs delivered revenue, RTO counts, and discounts by marketing UTM campaign/source.
     """
+    filters = [Order.order_status.in_(["placed", "confirmed", "dispatched", "delivered", "rto"])]
+    if start_date:
+        start_dt = datetime.combine(start_date, time.min, tzinfo=KARACHI_TZ).astimezone(timezone.utc)
+        filters.append(Order.placed_at >= start_dt)
+    if end_date:
+        end_dt = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=KARACHI_TZ).astimezone(timezone.utc)
+        filters.append(Order.placed_at < end_dt)
+
     stmt = (
         select(
             func.coalesce(Order.utm_source, "direct").label("source"),
@@ -178,8 +195,11 @@ def get_marketing_attribution_summary(db: Session) -> list[dict]:
             func.count(Order.id).label("orders_count"),
             func.coalesce(func.sum(Order.total_minor), 0).label("revenue_minor"),
             func.coalesce(func.sum(Order.discount_amount_minor), 0).label("discount_minor"),
+            func.count(Order.id).filter(Order.order_status == "delivered").label("delivered_orders_count"),
+            func.coalesce(func.sum(case((Order.order_status == "delivered", Order.total_minor), else_=0)), 0).label("delivered_revenue_minor"),
+            func.count(Order.id).filter(Order.order_status == "rto").label("rto_orders_count"),
         )
-        .where(Order.order_status.in_(["placed", "confirmed", "dispatched", "delivered"]))
+        .where(*filters)
         .group_by(Order.utm_source, Order.utm_medium, Order.utm_campaign)
         .order_by(func.sum(Order.total_minor).desc())
     )
@@ -195,6 +215,9 @@ def get_marketing_attribution_summary(db: Session) -> list[dict]:
                 "orders_count": int(r.orders_count),
                 "revenue_minor": int(r.revenue_minor),
                 "discount_minor": int(r.discount_minor),
+                "delivered_orders_count": int(r.delivered_orders_count or 0),
+                "delivered_revenue_minor": int(r.delivered_revenue_minor or 0),
+                "rto_orders_count": int(r.rto_orders_count or 0),
             }
         )
     return results

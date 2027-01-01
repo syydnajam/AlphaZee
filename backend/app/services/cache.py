@@ -263,6 +263,7 @@ _STOCK_TABLES = frozenset({
 _SETTINGS_TABLES = frozenset({"store_settings"})
 _OVERVIEW_TABLES = frozenset({
     "orders",
+    "order_lines",
     "order_returns",
     "shipments",
     "refund_executions",
@@ -272,6 +273,12 @@ _OVERVIEW_TABLES = frozenset({
     "stock_events",
     "supplier_variants",
     "business_expenses",
+    "coupons",
+    "supplier_ledger_entries",
+    "supplier_payment_allocations",
+    "vendor_stock_shortages",
+    "customers",
+    "storefront_funnel_events",
 })
 
 
@@ -431,6 +438,9 @@ def _track_epoch_tables_on_flush(session: Session, flush_context: Any) -> None:
                 bumps = session.info.setdefault("_redis_epoch_bumps", set())
             bumps.add("set")
         if table in _OVERVIEW_TABLES:
+            if bumps is None:
+                bumps = session.info.setdefault("_redis_epoch_bumps", set())
+            bumps.add("adm_ov")
             sc = ensure_scope()
             if sc is not None:
                 if key_deletes is None:

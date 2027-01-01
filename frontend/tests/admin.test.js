@@ -430,20 +430,64 @@ describe('Admin API Client Methods', () => {
         return {
           ok: true,
           json: async () => ({
-            gross_revenue_minor: 200000,
-            net_revenue_minor: 200000,
-            formatted_net_revenue: 'PKR 2,000',
-            gross_cogs_minor: 120000,
-            net_cogs_minor: 120000,
-            formatted_net_cogs: 'PKR 1,200',
-            total_freight_minor: 35000,
-            total_overhead_minor: 5000,
-            contribution_before_overhead_minor: 80000,
-            net_operating_result_minor: 40000,
-            formatted_net_operating_result: 'PKR 400',
-            net_cash_movement_minor: 55000,
-            courier_held_cod_minor: 0,
-            supplier_liabilities_minor: 0,
+            revenue: {
+              gross_sales_minor: 200000,
+              shipping_revenue_minor: 20000,
+              discounts_minor: 10000,
+              sales_reversals_minor: 0,
+              net_revenue_minor: 210000,
+              formatted_net_revenue: 'PKR 2,100',
+            },
+            cogs: {
+              inventory_writeoffs_minor: 0,
+              gross_cogs_minor: 120000,
+              cogs_reversals_minor: 0,
+              net_cogs_minor: 120000,
+              formatted_net_cogs: 'PKR 1,200',
+            },
+            freight: {
+              outbound_freight_minor: 20000,
+              rto_freight_minor: 15000,
+              customer_return_freight_minor: 0,
+              total_freight_minor: 35000,
+              formatted_total_freight: 'PKR 350',
+            },
+            overhead: {
+              packaging_minor: 0,
+              advertising_minor: 5000,
+              platform_hosting_minor: 0,
+              salaries_minor: 0,
+              office_supplies_minor: 0,
+              other_overhead_minor: 0,
+              total_overhead_minor: 5000,
+              formatted_total_overhead: 'PKR 50',
+            },
+            operating_result: {
+              contribution_before_overhead_minor: 55000,
+              formatted_contribution_before_overhead: 'PKR 550',
+              contribution_margin_percent: 26.2,
+              total_operating_costs_minor: 160000,
+              net_operating_result_minor: 50000,
+              formatted_net_operating_result: 'PKR 500',
+            },
+            cash_reconciliation: {
+              bank_customer_receipts_minor: 55000,
+              courier_cod_remitted_minor: 0,
+              total_cash_inflow_minor: 55000,
+              refunds_paid_minor: 0,
+              supplier_payments_paid_minor: 0,
+              business_expenses_paid_cash_or_bank_minor: 5000,
+              courier_deductions_settled_minor: 0,
+              total_cash_outflow_minor: 5000,
+              net_cash_movement_minor: 50000,
+              formatted_net_cash_movement: 'PKR 500',
+              courier_held_cod_outstanding_minor: 0,
+              supplier_liabilities_outstanding_minor: 0,
+              refund_liabilities_outstanding_minor: 0,
+            },
+            daily_series: [],
+            coupon_breakdown: [],
+            loss_breakdown: {},
           }),
         };
       }
@@ -456,17 +500,22 @@ describe('Admin API Client Methods', () => {
                 order_id: 'ord-101',
                 order_number: '1001',
                 order_status: 'delivered',
+                customer_name: 'Ayesha',
+                coupon_code: 'SAVE10',
                 customer_total_minor: 200000,
-                wholesale_cogs_minor: 120000,
+                cogs_minor: 120000,
+                total_logistics_cost_minor: 25000,
                 estimated_contribution_minor: 55000,
-                formatted_contribution: 'PKR 550',
                 lines: [
                   {
-                    line_id: 'l-1',
-                    product_title: 'Linen Kurta',
+                    order_line_id: 'l-1',
+                    title: 'Linen Kurta',
+                    sku: 'LK-1',
                     ownership_source: 'vendor_consigned',
                     unit_cost_minor: 120000,
-                    line_contribution_minor: 55000,
+                    unit_price_minor: 200000,
+                    quantity: 1,
+                    line_contribution_minor: 80000,
                   },
                 ],
               },
@@ -488,7 +537,7 @@ describe('Admin API Client Methods', () => {
     assert.ok(capturedUrl.includes('/admin/reports/period'));
     assert.ok(capturedUrl.includes('start_date=2026-10-01'));
     assert.ok(capturedUrl.includes('timezone=Asia%2FKarachi'));
-    assert.equal(period.formatted_net_operating_result, 'PKR 400');
+    assert.equal(period.operating_result.formatted_net_operating_result, 'PKR 500');
 
     const orders = await fetchOrderEconomics({ status: 'delivered', limit: 50 });
     assert.ok(capturedUrl.includes('/admin/reports/orders'));

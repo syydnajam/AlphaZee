@@ -19,6 +19,7 @@ from app.models.business_expenses import BusinessExpense
 from app.models.catalog import Product
 from app.models.finance import CourierSettlementEntry, RefundExecution
 from app.models.orders import Order, OrderLine
+from app.models.promotions import Coupon
 from app.models.returns import OrderReturn
 from app.models.shipments import Shipment, ShipmentAllocation
 from app.models.inventory import StockReservation
@@ -268,22 +269,19 @@ def get_period_financial_report(
         delivered_filter.append(delivery_date < end_dt)
 
     total_orders_count = _sum(db, select(func.count(Order.id)).where(and_(*order_filter)))
-    delivered_orders_count = _sum(
-        db, select(func.count(Order.id)).where(and_(*delivered_filter))
-    )
-
-    gross_sales_minor = _sum(
-        db, select(func.sum(Order.subtotal_minor)).where(and_(*delivered_filter))
-    )
-    subtotal_minor = _sum(
-        db, select(func.sum(Order.subtotal_minor)).where(and_(*delivered_filter))
-    )
-    shipping_revenue_minor = _sum(
-        db, select(func.sum(Order.shipping_fee_minor)).where(and_(*delivered_filter))
-    )
-    discounts_minor = _sum(
-        db, select(func.sum(Order.discount_amount_minor)).where(and_(*delivered_filter))
-    )
+    deliv_row = db.execute(
+        select(
+            func.count(Order.id),
+            func.coalesce(func.sum(Order.subtotal_minor), 0),
+            func.coalesce(func.sum(Order.shipping_fee_minor), 0),
+            func.coalesce(func.sum(Order.discount_amount_minor), 0),
+        ).where(and_(*delivered_filter))
+    ).one()
+    delivered_orders_count = int(deliv_row[0] or 0)
+    gross_sales_minor = int(deliv_row[1] or 0)
+    subtotal_minor = gross_sales_minor
+    shipping_revenue_minor = int(deliv_row[2] or 0)
+    discounts_minor = int(deliv_row[3] or 0)
 
     # Replacement delivered sales
     rep_filter = [
@@ -346,41 +344,29 @@ def get_period_financial_report(
     if end_dt:
         shipment_filter.append(Shipment.created_at < end_dt)
 
-    total_shipments_count = _sum(
-        db,
-        select(func.count(Shipment.id)).where(and_(*shipment_filter))
-        if shipment_filter
-        else select(func.count(Shipment.id)),
-    )
-    delivered_shipments_count = _sum(
-        db,
-        select(func.count(Shipment.id)).where(
-            and_(*(shipment_filter + [Shipment.status == "delivered"]))
+    ship_agg_stmt = select(
+        func.count(Shipment.id),
+        func.count(Shipment.id).filter(Shipment.status == "delivered"),
+        func.count(Shipment.id).filter(Shipment.status.in_(["rto_initiated", "rto_delivered"])),
+        func.coalesce(func.sum(Shipment.shipping_cost_minor), 0),
+        func.coalesce(
+            func.sum(case((Shipment.status.in_(["rto_initiated", "rto_delivered"]), Shipment.shipping_cost_minor), else_=0)),
+            0,
         ),
     )
-    rto_shipments_count = _sum(
-        db,
-        select(func.count(Shipment.id)).where(
-            and_(
-                *(
-                    shipment_filter
-                    + [Shipment.status.in_(["rto_initiated", "rto_delivered"])]
-                )
-            )
-        ),
-    )
+    if shipment_filter:
+        ship_agg_stmt = ship_agg_stmt.where(and_(*shipment_filter))
+    ship_agg = db.execute(ship_agg_stmt).one()
+    total_shipments_count = int(ship_agg[0] or 0)
+    delivered_shipments_count = int(ship_agg[1] or 0)
+    rto_shipments_count = int(ship_agg[2] or 0)
     rto_rate_percent = (
         round(rto_shipments_count / total_shipments_count * 100, 2)
         if total_shipments_count
         else 0.0
     )
-
-    outbound_freight_minor = _sum(
-        db,
-        select(func.sum(Shipment.shipping_cost_minor)).where(and_(*shipment_filter))
-        if shipment_filter
-        else select(func.sum(Shipment.shipping_cost_minor)),
-    )
+    outbound_freight_minor = int(ship_agg[3] or 0)
+    rto_outbound_lost = int(ship_agg[4] or 0)
     rto_cost_date = func.coalesce(Shipment.rto_cost_recorded_at, Shipment.created_at)
     rto_filter = []
     if start_dt:
@@ -634,6 +620,179 @@ def get_period_financial_report(
         0, total_refund_liabilities - total_refund_paid
     )
 
+    # 7. Booked Summary (placed_at window, including booked discounts & cancellations)
+    booked_agg_filters = []
+    if start_dt:
+        booked_agg_filters.append(Order.placed_at >= start_dt)
+    if end_dt:
+        booked_agg_filters.append(Order.placed_at < end_dt)
+    booked_row = db.execute(
+        select(
+            func.count(Order.id).filter(Order.order_status != "cancelled"),
+            func.coalesce(func.sum(case((Order.order_status != "cancelled", Order.subtotal_minor), else_=0)), 0),
+            func.coalesce(func.sum(case((Order.order_status != "cancelled", Order.discount_amount_minor), else_=0)), 0),
+            func.coalesce(func.sum(case((Order.order_status != "cancelled", Order.shipping_fee_minor), else_=0)), 0),
+            func.coalesce(func.sum(case((Order.order_status != "cancelled", Order.total_minor), else_=0)), 0),
+            func.count(Order.id).filter(Order.order_status == "cancelled"),
+            func.coalesce(func.sum(case((Order.order_status == "cancelled", Order.discount_amount_minor), else_=0)), 0),
+        ).where(*booked_agg_filters)
+    ).one()
+    booked_summary = {
+        "booked_orders_count": int(booked_row[0] or 0),
+        "booked_subtotal_minor": int(booked_row[1] or 0),
+        "booked_discounts_minor": int(booked_row[2] or 0),
+        "booked_shipping_minor": int(booked_row[3] or 0),
+        "booked_total_minor": int(booked_row[4] or 0),
+        "cancelled_orders_count": int(booked_row[5] or 0),
+        "cancelled_discounts_minor": int(booked_row[6] or 0),
+    }
+
+    # 8. Daily Series (PKT day buckets, capped to 90 days)
+    today_pkt = datetime.now(tz).date()
+    series_end_d = end_date or today_pkt
+    series_start_d = start_date or (series_end_d - timedelta(days=29))
+    if (series_end_d - series_start_d).days + 1 > 90:
+        series_start_d = series_end_d - timedelta(days=89)
+    s_start_dt = datetime.combine(series_start_d, time.min, tzinfo=tz).astimezone(timezone.utc)
+    s_end_dt = datetime.combine(series_end_d + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
+
+    pkt_placed_day = func.date(func.timezone("Asia/Karachi", Order.placed_at))
+    booked_daily_rows = db.execute(
+        select(
+            pkt_placed_day.label("d"),
+            func.count(Order.id),
+            func.coalesce(func.sum(Order.total_minor), 0),
+            func.coalesce(func.sum(Order.discount_amount_minor), 0),
+        )
+        .where(Order.order_status != "cancelled", Order.placed_at >= s_start_dt, Order.placed_at < s_end_dt)
+        .group_by(pkt_placed_day)
+    ).all()
+    booked_day_map = {r[0]: (int(r[1] or 0), int(r[2] or 0), int(r[3] or 0)) for r in booked_daily_rows}
+
+    pkt_deliv_day = func.date(func.timezone("Asia/Karachi", Shipment.delivered_at))
+    deliv_daily_rows = db.execute(
+        select(
+            pkt_deliv_day.label("d"),
+            func.count(func.distinct(Order.id)),
+            func.coalesce(func.sum(Order.total_minor), 0),
+            func.coalesce(func.sum(Shipment.shipping_cost_minor), 0),
+        )
+        .join(Order, Order.id == Shipment.order_id)
+        .where(
+            Order.order_status == "delivered",
+            Shipment.replacement_return_id.is_(None),
+            Shipment.delivered_at.is_not(None),
+            Shipment.delivered_at >= s_start_dt,
+            Shipment.delivered_at < s_end_dt,
+        )
+        .group_by(pkt_deliv_day)
+    ).all()
+    deliv_day_map = {r[0]: (int(r[1] or 0), int(r[2] or 0), int(r[3] or 0)) for r in deliv_daily_rows}
+
+    deliv_cogs_daily = db.execute(
+        select(
+            pkt_deliv_day.label("d"),
+            func.coalesce(func.sum(func.coalesce(OrderLine.acquisition_cost_minor, OrderLine.unit_cost_minor * OrderLine.quantity)), 0),
+        )
+        .join(Order, Order.id == OrderLine.order_id)
+        .join(Shipment, and_(Shipment.order_id == Order.id, Shipment.replacement_return_id.is_(None)))
+        .where(
+            Order.order_status == "delivered",
+            OrderLine.fulfillment_kind == "original",
+            Shipment.delivered_at.is_not(None),
+            Shipment.delivered_at >= s_start_dt,
+            Shipment.delivered_at < s_end_dt,
+        )
+        .group_by(pkt_deliv_day)
+    ).all()
+    deliv_cogs_map = {r[0]: int(r[1] or 0) for r in deliv_cogs_daily}
+
+    rto_daily_rows = db.execute(
+        select(
+            pkt_placed_day.label("d"),
+            func.count(Order.id),
+            func.coalesce(func.sum(Shipment.shipping_cost_minor + Shipment.rto_courier_cost_minor), 0),
+        )
+        .outerjoin(Shipment, and_(Shipment.order_id == Order.id, Shipment.replacement_return_id.is_(None)))
+        .where(Order.order_status == "rto", Order.placed_at >= s_start_dt, Order.placed_at < s_end_dt)
+        .group_by(pkt_placed_day)
+    ).all()
+    rto_day_map = {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in rto_daily_rows}
+
+    daily_series: List[Dict[str, Any]] = []
+    cur_d = series_start_d
+    while cur_d <= series_end_d:
+        b_cnt, b_tot, b_disc = booked_day_map.get(cur_d, (0, 0, 0))
+        d_cnt, d_tot, d_ship = deliv_day_map.get(cur_d, (0, 0, 0))
+        d_cogs = deliv_cogs_map.get(cur_d, 0)
+        r_cnt, r_loss = rto_day_map.get(cur_d, (0, 0))
+        daily_series.append({
+            "date": cur_d,
+            "label": cur_d.strftime("%d %b"),
+            "booked_minor": b_tot,
+            "delivered_net_minor": d_tot,
+            "discounts_minor": b_disc,
+            "cogs_and_freight_minor": d_cogs + d_ship,
+            "rto_loss_minor": r_loss,
+            "orders_count": b_cnt,
+            "delivered_count": d_cnt,
+            "rto_count": r_cnt,
+        })
+        cur_d += timedelta(days=1)
+
+    # 9. Coupon Breakdown in Period (single outer-joined SQL query)
+    cpn_code_expr = func.upper(func.btrim(Order.coupon_code_snapshot))
+    cpn_rows = db.execute(
+        select(
+            cpn_code_expr.label("code"),
+            func.coalesce(func.max(Coupon.discount_type), "promo").label("discount_type"),
+            func.count(Order.id).filter(Order.order_status != "cancelled"),
+            func.count(Order.id).filter(Order.order_status == "delivered"),
+            func.count(Order.id).filter(Order.order_status == "rto"),
+            func.coalesce(func.sum(case((Order.order_status != "cancelled", Order.discount_amount_minor), else_=0)), 0),
+            func.coalesce(func.sum(case((Order.order_status == "delivered", Order.discount_amount_minor), else_=0)), 0),
+            func.coalesce(func.sum(case((Order.order_status == "delivered", Order.total_minor), else_=0)), 0),
+        )
+        .outerjoin(Coupon, func.upper(func.btrim(Coupon.code)) == cpn_code_expr)
+        .where(
+            Order.coupon_code_snapshot.is_not(None),
+            func.btrim(Order.coupon_code_snapshot) != "",
+            *booked_agg_filters,
+        )
+        .group_by(cpn_code_expr)
+        .order_by(func.coalesce(func.sum(case((Order.order_status != "cancelled", Order.discount_amount_minor), else_=0)), 0).desc())
+    ).all()
+    coupon_breakdown = [
+        {
+            "code": str(r[0]),
+            "discount_type": str(r[1] or "promo"),
+            "booked_orders": int(r[2] or 0),
+            "delivered_orders": int(r[3] or 0),
+            "rto_orders": int(r[4] or 0),
+            "booked_discount_minor": int(r[5] or 0),
+            "delivered_discount_minor": int(r[6] or 0),
+            "delivered_net_sales_minor": int(r[7] or 0),
+        }
+        for r in cpn_rows
+    ]
+
+    # 10. RTO & Return Loss Breakdown
+    loss_breakdown = {
+        "rto_shipments_count": rto_shipments_count,
+        "rto_outbound_freight_lost_minor": rto_outbound_lost,
+        "rto_return_freight_minor": total_rto_freight_minor,
+        "damaged_inventory_writeoffs_minor": writeoffs_minor,
+        "completed_refund_reversals_minor": sales_reversals_minor,
+        "customer_return_freight_minor": customer_return_freight_minor,
+        "total_rto_and_return_loss_minor": (
+            rto_outbound_lost
+            + total_rto_freight_minor
+            + writeoffs_minor
+            + sales_reversals_minor
+            + customer_return_freight_minor
+        ),
+    }
+
     return {
         "timezone": timezone_str,
         "start_date": start_date,
@@ -712,6 +871,10 @@ def get_period_financial_report(
         "delivered_shipments_count": delivered_shipments_count,
         "rto_shipments_count": rto_shipments_count,
         "rto_rate_percent": rto_rate_percent,
+        "booked_summary": booked_summary,
+        "daily_series": daily_series,
+        "coupon_breakdown": coupon_breakdown,
+        "loss_breakdown": loss_breakdown,
     }
 
 
@@ -721,12 +884,15 @@ def _order_economics_query(
     order_id: Optional[str] = None,
     status: Optional[str] = None,
     search: Optional[str] = None,
+    coupon_code: Optional[str] = None,
 ):
     query = select(Order)
     if order_id:
         query = query.where(Order.id == order_id)
     if status:
         query = query.where(Order.order_status == status)
+    if coupon_code and coupon_code.strip():
+        query = query.where(func.upper(func.btrim(Order.coupon_code_snapshot)) == coupon_code.strip().upper())
     if search:
         s_pat = f"%{search.strip()}%"
         query = query.where(
@@ -734,6 +900,7 @@ def _order_economics_query(
                 Order.order_number.ilike(s_pat),
                 Order.customer_name.ilike(s_pat),
                 Order.customer_phone.ilike(s_pat),
+                Order.coupon_code_snapshot.ilike(s_pat),
             )
         )
     if start_date:
@@ -757,15 +924,22 @@ def get_order_economics_list(
     order_id: Optional[str] = None,
     status: Optional[str] = None,
     search: Optional[str] = None,
+    coupon_code: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Return detailed per-order financial economics with line item cost attribution."""
-    query = _order_economics_query(start_date, end_date, order_id, status, search)
+    query = _order_economics_query(start_date, end_date, order_id, status, search, coupon_code)
     total_count = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     orders = db.scalars(query.options(selectinload(Order.lines))
                         .order_by(Order.placed_at.desc(), Order.id.desc()).offset(offset).limit(limit)).all()
     return list(_order_economics_rows(db, orders)), total_count
+
+
+def get_single_order_economics(db: Session, order: Order) -> Optional[Dict[str, Any]]:
+    """Return authoritative economics for one Order, matching OrderEconomicsItem exactly."""
+    rows = list(_order_economics_rows(db, [order], include_lines=False))
+    return rows[0] if rows else None
 
 
 def _order_economics_rows(db: Session, orders, *, include_lines: bool = True):
@@ -858,6 +1032,7 @@ def _order_economics_rows(db: Session, orders, *, include_lines: bool = True):
             for ret in returns if ret.status == 'completed')
         refunded_sales = sum(ret.refund_amount_minor for ret in returns
             if ret.status == 'completed' and ret.return_type == 'refund_bank_transfer')
+        written_off = 0
         if ord_obj.order_status == 'delivered':
             delivered_replacement_ids = {parcel.replacement_return_id for parcel in parcels
                 if parcel.replacement_return_id and parcel.delivered_at}
@@ -883,6 +1058,9 @@ def _order_economics_rows(db: Session, orders, *, include_lines: bool = True):
             "order_status": ord_obj.order_status,
             "payment_method": ord_obj.payment_method,
             "payment_status": ord_obj.payment_status,
+            "customer_id": ord_obj.customer_id,
+            "customer_name": ord_obj.customer_name,
+            "coupon_code": ord_obj.coupon_code_snapshot,
             "customer_total_minor": ord_obj.total_minor,
             "subtotal_minor": ord_obj.subtotal_minor,
             "shipping_fee_minor": ord_obj.shipping_fee_minor,
@@ -894,6 +1072,11 @@ def _order_economics_rows(db: Session, orders, *, include_lines: bool = True):
             "supplier_charges_minor": tot_charges,
             "supplier_payments_minor": tot_payments,
             "supplier_outstanding_minor": sup_outstanding,
+            "refunded_sales_minor": refunded_sales,
+            "damaged_writeoff_minor": written_off,
+            "extra_return_freight_minor": extra_freight,
+            "attributed_overhead_minor": attributed_overhead,
+            "returned_cogs_minor": returned_cogs,
             "estimated_contribution_minor": estimated_contrib,
             "lines": lines_data,
         }

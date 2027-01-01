@@ -39,7 +39,7 @@ from app.queries.reservations import (
 )
 
 
-from app.services.promotions import record_coupon_usage, validate_coupon
+from app.services.promotions import record_coupon_usage, release_coupon_usage, validate_coupon
 
 
 def _utcnow() -> datetime:
@@ -848,6 +848,8 @@ def cancel_order(
         raise ValueError(f"Cannot cancel order in {order.order_status!r} status.")
 
     order.order_status = "cancelled"
+    if order.coupon_code_snapshot:
+        release_coupon_usage(db, order.coupon_code_snapshot)
 
     # Cancel all associated reservations
     stmt = (

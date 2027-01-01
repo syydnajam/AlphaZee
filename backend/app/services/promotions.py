@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Sequence
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.models.orders import Order
 from app.models.promotions import Coupon
 
 
@@ -115,6 +116,102 @@ def record_coupon_usage(db: Session, code: str) -> None:
     if updated is None:
         raise ValueError(f"Coupon code '{clean_code}' usage limit has been reached or is no longer active.")
     db.flush()
+
+
+def release_coupon_usage(db: Session, code: str | None) -> None:
+    """Release one redemption slot when an unshipped order is cancelled."""
+    if not code or not code.strip():
+        return
+    clean_code = code.strip().upper()
+    stmt = (
+        update(Coupon)
+        .where(Coupon.code == clean_code, Coupon.times_used > 0)
+        .values(times_used=Coupon.times_used - 1)
+    )
+    db.execute(stmt)
+    db.flush()
+
+
+def update_coupon(
+    db: Session,
+    coupon_id: uuid.UUID,
+    *,
+    is_active: bool | None = None,
+    usage_limit: int | None = None,
+    clear_usage_limit: bool = False,
+    min_subtotal_minor: int | None = None,
+    max_discount_minor: int | None = None,
+    clear_max_discount: bool = False,
+    valid_until: datetime | None = None,
+    clear_valid_until: bool = False,
+) -> Coupon | None:
+    """Update mutable promotional settings on an existing coupon."""
+    coupon = db.get(Coupon, coupon_id)
+    if coupon is None:
+        return None
+    if is_active is not None:
+        coupon.is_active = bool(is_active)
+    if clear_usage_limit:
+        coupon.usage_limit = None
+    elif usage_limit is not None:
+        coupon.usage_limit = usage_limit
+    if min_subtotal_minor is not None:
+        coupon.min_subtotal_minor = min_subtotal_minor
+    if clear_max_discount:
+        coupon.max_discount_minor = None
+    elif max_discount_minor is not None:
+        coupon.max_discount_minor = max_discount_minor
+    if clear_valid_until:
+        coupon.valid_until = None
+    elif valid_until is not None:
+        coupon.valid_until = valid_until
+    db.flush()
+    return coupon
+
+
+def get_coupon_financial_stats(db: Session) -> dict[str, dict[str, int]]:
+    """Aggregate order, discount, RTO, and sales performance grouped by coupon code."""
+    code_expr = func.upper(func.btrim(Order.coupon_code_snapshot))
+    rows = db.execute(
+        select(
+            code_expr.label("code"),
+            func.count(Order.id).filter(Order.order_status != "cancelled"),
+            func.count(Order.id).filter(Order.order_status == "delivered"),
+            func.count(Order.id).filter(Order.order_status == "rto"),
+            func.count(Order.id).filter(Order.order_status == "cancelled"),
+            func.coalesce(
+                func.sum(case((Order.order_status != "cancelled", Order.discount_amount_minor), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((Order.order_status == "delivered", Order.discount_amount_minor), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((Order.order_status != "cancelled", Order.total_minor), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((Order.order_status == "delivered", Order.total_minor), else_=0)),
+                0,
+            ),
+        )
+        .where(Order.coupon_code_snapshot.is_not(None), func.btrim(Order.coupon_code_snapshot) != "")
+        .group_by(code_expr)
+    ).all()
+    return {
+        str(r[0]): {
+            "booked_orders_count": int(r[1] or 0),
+            "delivered_orders_count": int(r[2] or 0),
+            "rto_orders_count": int(r[3] or 0),
+            "cancelled_orders_count": int(r[4] or 0),
+            "booked_discount_minor": int(r[5] or 0),
+            "delivered_discount_minor": int(r[6] or 0),
+            "booked_sales_minor": int(r[7] or 0),
+            "delivered_sales_minor": int(r[8] or 0),
+        }
+        for r in rows
+    }
 
 
 def create_coupon(

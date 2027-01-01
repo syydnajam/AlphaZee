@@ -804,10 +804,11 @@ export async function adjustAdminInventory(payload) {
  * @param {number} [params.pageSize=20]
  * @returns {Promise<{ orders: Array, total: number, page: number, page_size: number }>}
  */
-export async function fetchAdminOrders({ status = null, paymentMethod = null, page = 1, pageSize = 20, orderId = null, search = '', startDate = null, endDate = null, attention = null } = {}) {
+export async function fetchAdminOrders({ status = null, paymentMethod = null, page = 1, pageSize = 20, orderId = null, search = '', couponCode = null, startDate = null, endDate = null, attention = null } = {}) {
   const query = new URLSearchParams();
   if (orderId) query.set('order_id', orderId);
   if (search.trim()) query.set('q', search.trim());
+  if (couponCode && couponCode.trim()) query.set('coupon_code', couponCode.trim().toUpperCase());
   if (status && status !== 'all') query.set('order_status', status);
   if (paymentMethod && paymentMethod !== 'all') query.set('payment_method', paymentMethod);
   if (startDate) query.set('start_date', startDate);
@@ -1461,6 +1462,20 @@ export async function createAdminCoupon(payload) {
 }
 
 /**
+ * Update an existing promotional coupon.
+ * @param {string} couponId
+ * @param {Object} payload
+ * @returns {Promise<Object>}
+ */
+export async function updateAdminCoupon(couponId, payload) {
+  return request(`/admin/coupons/${encodeURIComponent(couponId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
  * Delete a coupon by ID.
  * @param {string} couponId
  * @returns {Promise<void>}
@@ -1555,8 +1570,12 @@ export async function rejectAdminReturn(returnId) {
  * Fetch marketing UTM campaign performance attribution summary.
  * @returns {Promise<Object>}
  */
-export async function fetchAdminMarketingAnalytics() {
-  return request('/admin/analytics/marketing');
+export async function fetchAdminMarketingAnalytics(params = {}) {
+  const query = new URLSearchParams();
+  if (params.start_date) query.set('start_date', params.start_date);
+  if (params.end_date) query.set('end_date', params.end_date);
+  const qStr = query.toString();
+  return request(`/admin/analytics/marketing${qStr ? `?${qStr}` : ''}`);
 }
 
 /**
@@ -1565,6 +1584,19 @@ export async function fetchAdminMarketingAnalytics() {
  */
 export async function createBusinessExpense(payload) {
   return postFinanceCommand('/admin/expenses', payload);
+}
+
+/**
+ * Update or mark a business expense as paid.
+ * @param {string} expenseId
+ * @param {Object} payload
+ */
+export async function updateBusinessExpense(expenseId, payload) {
+  return request(`/admin/expenses/${encodeURIComponent(expenseId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }
 
 /**

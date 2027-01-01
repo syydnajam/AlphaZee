@@ -62,6 +62,9 @@ class OrderEconomicsItem(BaseModel):
     order_status: str
     payment_method: str
     payment_status: str
+    customer_id: Optional[uuid.UUID] = None
+    customer_name: Optional[str] = None
+    coupon_code: Optional[str] = None
     customer_total_minor: int
     subtotal_minor: int
     shipping_fee_minor: int
@@ -73,6 +76,11 @@ class OrderEconomicsItem(BaseModel):
     supplier_charges_minor: int
     supplier_payments_minor: int
     supplier_outstanding_minor: int
+    refunded_sales_minor: int = 0
+    damaged_writeoff_minor: int = 0
+    extra_return_freight_minor: int = 0
+    attributed_overhead_minor: int = 0
+    returned_cogs_minor: int = 0
     estimated_contribution_minor: int
     lines: List[OrderEconomicsLineItem] = []
 
@@ -150,6 +158,50 @@ class CashReconciliationBreakdown(BaseModel):
     refund_liabilities_outstanding_minor: int
 
 
+class BookedSummaryBreakdown(BaseModel):
+    booked_orders_count: int = 0
+    booked_subtotal_minor: int = 0
+    booked_discounts_minor: int = 0
+    booked_shipping_minor: int = 0
+    booked_total_minor: int = 0
+    cancelled_orders_count: int = 0
+    cancelled_discounts_minor: int = 0
+
+
+class ReportDailyPoint(BaseModel):
+    date: date
+    label: str
+    booked_minor: int = 0
+    delivered_net_minor: int = 0
+    discounts_minor: int = 0
+    cogs_and_freight_minor: int = 0
+    rto_loss_minor: int = 0
+    orders_count: int = 0
+    delivered_count: int = 0
+    rto_count: int = 0
+
+
+class CouponPerformanceItem(BaseModel):
+    code: str
+    discount_type: str = "promo"
+    booked_orders: int = 0
+    delivered_orders: int = 0
+    rto_orders: int = 0
+    booked_discount_minor: int = 0
+    delivered_discount_minor: int = 0
+    delivered_net_sales_minor: int = 0
+
+
+class LossBreakdown(BaseModel):
+    rto_shipments_count: int = 0
+    rto_outbound_freight_lost_minor: int = 0
+    rto_return_freight_minor: int = 0
+    damaged_inventory_writeoffs_minor: int = 0
+    completed_refund_reversals_minor: int = 0
+    customer_return_freight_minor: int = 0
+    total_rto_and_return_loss_minor: int = 0
+
+
 class PeriodFinancialReportResponse(BaseModel):
     timezone: str = "Asia/Karachi"
     start_date: Optional[date] = None
@@ -170,3 +222,7 @@ class PeriodFinancialReportResponse(BaseModel):
     delivered_shipments_count: int
     rto_shipments_count: int
     rto_rate_percent: float
+    booked_summary: Optional[BookedSummaryBreakdown] = None
+    daily_series: List[ReportDailyPoint] = Field(default_factory=list)
+    coupon_breakdown: List[CouponPerformanceItem] = Field(default_factory=list)
+    loss_breakdown: Optional[LossBreakdown] = None

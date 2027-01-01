@@ -465,13 +465,20 @@ export function mountOrderDetailPage(container, orderId, context = {}) {
               </div>
               <dl class="ord-detail-dl">
                 <div><dt>Subtotal</dt><dd>${escapeHtml(order.subtotal?.formatted || formatPkr(0))}</dd></div>
-                ${(order.discount_amount?.minor || 0) > 0 ? `<div><dt>Discount ${order.coupon_code ? `(${escapeHtml(order.coupon_code)})` : ''}</dt><dd class="is-amber">-${escapeHtml(order.discount_amount.formatted)}</dd></div>` : ''}
+                ${(order.discount_amount?.minor || 0) > 0 ? `<div><dt>Discount ${order.coupon_code ? `(${escapeHtml(order.coupon_code)})` : ''}</dt><dd class="is-amber">−${escapeHtml(order.discount_amount.formatted)}</dd></div>` : ''}
                 <div><dt>Shipping Fee</dt><dd>${escapeHtml(order.shipping_fee?.formatted || formatPkr(0))}</dd></div>
                 <div class="is-total"><dt>Order Total</dt><dd>${escapeHtml(order.total?.formatted || formatPkr(totalMinor))}</dd></div>
                 <div><dt>Acquisition Cost (COGS)</dt><dd>${acqCostMinor != null ? escapeHtml(formatPkr(acqCostMinor)) : '—'}</dd></div>
+                ${(order.outbound_shipping_cost_minor || 0) > 0 ? `<div><dt>Outbound Courier Cost</dt><dd>−${escapeHtml(formatPkr(order.outbound_shipping_cost_minor))}</dd></div>` : ''}
+                ${(order.rto_courier_cost_minor || 0) > 0 ? `<div><dt>RTO Courier Cost</dt><dd>−${escapeHtml(formatPkr(order.rto_courier_cost_minor))}</dd></div>` : ''}
+                ${(order.extra_return_freight_minor || 0) > 0 ? `<div><dt>Return Transport Freight</dt><dd>−${escapeHtml(formatPkr(order.extra_return_freight_minor))}</dd></div>` : ''}
+                ${(order.damaged_writeoff_minor || 0) > 0 ? `<div><dt>Damaged Stock Write-Off</dt><dd>−${escapeHtml(formatPkr(order.damaged_writeoff_minor))}</dd></div>` : ''}
+                ${(order.refunded_sales_minor || 0) > 0 ? `<div><dt>Completed Return Refund</dt><dd>−${escapeHtml(formatPkr(order.refunded_sales_minor))}</dd></div>` : ''}
+                ${(order.returned_cogs_minor || 0) > 0 ? `<div><dt>Restocked COGS Reversal</dt><dd>+${escapeHtml(formatPkr(order.returned_cogs_minor))}</dd></div>` : ''}
+                ${(order.attributed_overhead_minor || 0) > 0 ? `<div><dt>Attributed Overhead</dt><dd>−${escapeHtml(formatPkr(order.attributed_overhead_minor))}</dd></div>` : ''}
                 <div class="is-contrib"><dt>Estimated Contribution</dt><dd>${estContribMinor != null ? escapeHtml(formatPkr(estContribMinor)) : '—'}</dd></div>
               </dl>
-              <p class="ord-detail-disclaimer">Estimated contribution before overhead (packaging, marketing, returns/RTO, and fixed operating costs) — not final net profit.</p>
+              <p class="ord-detail-disclaimer">Estimated contribution before overhead — matches Reports &amp; Analytics order economics; not final audited net profit.</p>
             </section>
 
             ${isEasypaisa ? `

@@ -432,7 +432,7 @@ export function mountOverviewCommandCenter(
         label: 'Delivered Net Sales',
         badge: 'Period',
         valueHtml: fmtMoney(k.delivered_net_sales_minor, { tone: 'positive' }),
-        subHtml: `${fmtCount(k.delivered_orders_count, 'delivered')} ${deltaBadgeHtml(k.delivered_delta_pct)}`,
+        subHtml: `${fmtCount(k.delivered_orders_count, 'delivered')}${k.delivered_discounts_minor > 0 ? ` · Disc −${formatPkr(k.delivered_discounts_minor)}` : ''} ${deltaBadgeHtml(k.delivered_delta_pct)}`,
         onClick: () => teleport(`reports${periodQuery({ section: 'pnl-revenue' })}`),
       },
       {
@@ -675,6 +675,7 @@ export function mountOverviewCommandCenter(
             `).join('')}
           </div>
           <div class="ovw-command-right">
+            <button type="button" class="btn btn-secondary" id="ovw-promos-btn">Promos &amp; ROI</button>
             <button type="button" class="ovw-checkout-pill ${d.checkout_enabled ? 'is-live' : 'is-closed'}" id="ovw-checkout-status" title="Configure checkout settings">
               <span class="ovw-status-dot"></span>
               <span>${d.checkout_enabled ? 'Checkout Live' : 'Checkout Closed'}</span>
@@ -768,6 +769,7 @@ export function mountOverviewCommandCenter(
       });
     });
     container.querySelector('#ovw-refresh-btn')?.addEventListener('click', () => load());
+    container.querySelector('#ovw-promos-btn')?.addEventListener('click', () => teleport(`reports${periodQuery({ section: 'promo-roi' })}`));
     container.querySelector('#ovw-checkout-status')?.addEventListener('click', () => teleport('settings?section=commerce'));
     container.querySelectorAll('[data-action-idx]').forEach(btn => {
       const idx = Number(btn.getAttribute('data-action-idx'));

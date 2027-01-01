@@ -48,6 +48,19 @@ class CouponCreateRequest(BaseModel):
     is_active: bool = True
 
 
+class CouponUpdateRequest(BaseModel):
+    """Admin payload to pause/resume or adjust an existing promotional coupon."""
+
+    is_active: Optional[bool] = None
+    usage_limit: Optional[int] = Field(default=None, ge=1)
+    clear_usage_limit: bool = False
+    min_subtotal_minor: Optional[int] = Field(default=None, ge=0)
+    max_discount_minor: Optional[int] = Field(default=None, ge=0)
+    clear_max_discount: bool = False
+    valid_until: Optional[datetime] = None
+    clear_valid_until: bool = False
+
+
 class CouponResponseSchema(BaseModel):
     """Coupon representation for owner admin console."""
 
@@ -65,3 +78,11 @@ class CouponResponseSchema(BaseModel):
     valid_until: Optional[datetime] = None
     is_active: bool
     created_at: datetime
+    booked_orders_count: int = 0
+    delivered_orders_count: int = 0
+    rto_orders_count: int = 0
+    cancelled_orders_count: int = 0
+    booked_discount_minor: int = 0
+    delivered_discount_minor: int = 0
+    booked_sales_minor: int = 0
+    delivered_sales_minor: int = 0

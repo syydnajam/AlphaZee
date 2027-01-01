@@ -18,6 +18,7 @@ from app.schemas.business_expenses import (
     BusinessExpenseCreate,
     BusinessExpenseResponse,
     BusinessExpenseSummaryResponse,
+    BusinessExpenseUpdate,
 )
 from app.services import business_expenses as service
 from app.services.command_fingerprint import require_finance_command_key
@@ -146,3 +147,42 @@ def get_expense_summary_endpoint(
         start_date=start_date,
         end_date=end_date,
     )
+
+
+@router.patch(
+    "/{expense_id}",
+    response_model=BusinessExpenseResponse,
+    summary="Update or mark a business expense as paid",
+)
+def update_expense_endpoint(
+    expense_id: uuid.UUID,
+    payload: BusinessExpenseUpdate,
+    db: Session = Depends(get_db),
+) -> BusinessExpenseResponse:
+    try:
+        expense = service.update_business_expense(db, expense_id, payload)
+        db.commit()
+        db.refresh(expense)
+        return BusinessExpenseResponse(
+            id=expense.id,
+            category=expense.category,
+            amount_minor=expense.amount_minor,
+            amount_pkr=round(expense.amount_minor / 100.0, 2),
+            incurred_date=expense.incurred_date,
+            paid_date=expense.paid_date,
+            payee=expense.payee,
+            reference=expense.reference,
+            invoice_line_ref=expense.invoice_line_ref,
+            payment_method=expense.payment_method,
+            linked_shipment_id=expense.linked_shipment_id,
+            linked_return_id=expense.linked_return_id,
+            linked_courier_settlement_id=expense.linked_courier_settlement_id,
+            notes=expense.notes,
+            recorded_by_user_id=expense.recorded_by_user_id,
+            created_at=expense.created_at,
+            updated_at=expense.updated_at,
+        )
+    except ValueError as err:
+        db.rollback()
+        code = status.HTTP_404_NOT_FOUND if "not found" in str(err).lower() else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(err)) from err

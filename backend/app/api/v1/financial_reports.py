@@ -73,6 +73,7 @@ def get_order_economics_endpoint(
     order_id: Optional[str] = Query(None, description="Filter by exact order ID"),
     status: Optional[str] = Query(None, description="Filter by order status"),
     search: Optional[str] = Query(None, description="Search by order number or customer name"),
+    coupon_code: Optional[str] = Query(None, description="Filter by applied coupon code"),
     limit: int = Query(50, ge=1, le=500, description="Items per page"),
     offset: int = Query(0, ge=0, description="Offset for pagination"),
     db: Session = Depends(get_db),
@@ -84,6 +85,7 @@ def get_order_economics_endpoint(
         order_id=order_id,
         status=status,
         search=search,
+        coupon_code=coupon_code,
         limit=limit,
         offset=offset,
     )

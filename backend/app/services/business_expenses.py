@@ -193,6 +193,51 @@ def get_business_expenses(
     return rows, total
 
 
+def update_business_expense(
+    db: Session,
+    expense_id: uuid.UUID,
+    payload: BusinessExpenseUpdate,
+) -> BusinessExpense:
+    """Update payment status or editable fields on a business expense without breaking evidence links."""
+    expense = db.scalar(
+        select(BusinessExpense)
+        .where(BusinessExpense.id == expense_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if expense is None:
+        raise ValueError("Business expense not found.")
+
+    fields = payload.model_fields_set
+    is_linked = bool(expense.linked_shipment_id or expense.linked_courier_settlement_id)
+    if is_linked:
+        if "amount_minor" in fields and payload.amount_minor is not None and payload.amount_minor != expense.amount_minor:
+            raise ValueError("Linked shipment or courier settlement evidence cannot change amount.")
+        if "category" in fields and payload.category is not None and payload.category != expense.category:
+            raise ValueError("Linked shipment or courier settlement evidence cannot change category.")
+
+    if "category" in fields and payload.category is not None:
+        expense.category = payload.category
+    if "amount_minor" in fields and payload.amount_minor is not None:
+        expense.amount_minor = payload.amount_minor
+    if "incurred_date" in fields and payload.incurred_date is not None:
+        expense.incurred_date = payload.incurred_date
+    if "paid_date" in fields:
+        expense.paid_date = payload.paid_date
+    if "payee" in fields and payload.payee is not None:
+        expense.payee = payload.payee.strip()
+    if "reference" in fields:
+        clean_ref = payload.reference.strip() if payload.reference else None
+        expense.reference = clean_ref or None
+    if "payment_method" in fields and payload.payment_method is not None:
+        expense.payment_method = payload.payment_method
+    if "notes" in fields:
+        expense.notes = payload.notes.strip() if payload.notes else None
+    expense.updated_at = _utcnow()
+    db.flush()
+    return expense
+
+
 def get_expense_summary(
     db: Session,
     *,
@@ -235,6 +280,53 @@ def get_expense_summary(
     category_totals = {cat: int(amount) for cat, amount in db.execute(cat_stmt).all()}
     category_totals_pkr = {cat: round(amount / 100.0, 2) for cat, amount in category_totals.items()}
 
+    # P&L mapping breakdown (excludes settlement-linked and shipment-linked duplicates)
+    pnl_cat_rows = db.execute(
+        select(BusinessExpense.category, func.coalesce(func.sum(BusinessExpense.amount_minor), 0))
+        .where(*base_filter, BusinessExpense.linked_courier_settlement_id.is_(None))
+        .group_by(BusinessExpense.category)
+    ).all()
+    pnl_by_cat = {cat: int(amt or 0) for cat, amt in pnl_cat_rows}
+    packaging_in_contribution = pnl_by_cat.get("packaging", 0)
+    overhead_in_pnl = sum(
+        pnl_by_cat.get(c, 0)
+        for c in ("advertising", "platform_hosting", "salaries", "office_supplies", "other_overhead", "packaging")
+    )
+    standalone_freight = int(
+        db.scalar(
+            select(func.coalesce(func.sum(BusinessExpense.amount_minor), 0)).where(
+                *base_filter,
+                BusinessExpense.linked_courier_settlement_id.is_(None),
+                BusinessExpense.category.in_(("outbound_delivery", "rto_transport", "customer_return_transport")),
+                (BusinessExpense.category == "customer_return_transport")
+                | BusinessExpense.linked_shipment_id.is_(None),
+            )
+        )
+        or 0
+    )
+    linked_evidence = int(
+        db.scalar(
+            select(func.coalesce(func.sum(BusinessExpense.amount_minor), 0)).where(
+                *base_filter,
+                (BusinessExpense.linked_courier_settlement_id.is_not(None))
+                | (
+                    BusinessExpense.linked_shipment_id.is_not(None)
+                    & BusinessExpense.category.in_(("outbound_delivery", "rto_transport"))
+                ),
+            )
+        )
+        or 0
+    )
+    courier_ded_settled = int(
+        db.scalar(
+            select(func.coalesce(func.sum(BusinessExpense.amount_minor), 0)).where(
+                *base_filter,
+                BusinessExpense.payment_method == "courier_deduction",
+            )
+        )
+        or 0
+    )
+
     return BusinessExpenseSummaryResponse(
         total_expenses_minor=total_minor,
         total_expenses_pkr=round(total_minor / 100.0, 2),
@@ -245,4 +337,9 @@ def get_expense_summary(
         category_totals=category_totals,
         category_totals_pkr=category_totals_pkr,
         count=count,
+        overhead_in_pnl_minor=overhead_in_pnl,
+        packaging_in_contribution_minor=packaging_in_contribution,
+        standalone_freight_in_pnl_minor=standalone_freight,
+        linked_evidence_deduplicated_minor=linked_evidence,
+        courier_deduction_settled_minor=courier_ded_settled,
     )

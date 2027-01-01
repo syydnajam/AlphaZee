@@ -124,3 +124,8 @@ class BusinessExpenseSummaryResponse(BaseModel):
     category_totals: dict[str, int]
     category_totals_pkr: dict[str, float]
     count: int
+    overhead_in_pnl_minor: int = 0
+    packaging_in_contribution_minor: int = 0
+    standalone_freight_in_pnl_minor: int = 0
+    linked_evidence_deduplicated_minor: int = 0
+    courier_deduction_settled_minor: int = 0

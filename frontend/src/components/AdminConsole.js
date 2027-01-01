@@ -33,6 +33,7 @@ import {
   fetchAdminProfitLoss,
   fetchAdminCoupons,
   createAdminCoupon,
+  updateAdminCoupon,
   deleteAdminCoupon,
   fetchAdminReturns,
   approveAdminReturn,
@@ -1028,7 +1029,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       } else if (activeTab === 'suppliers') {
         await renderSuppliersTab(contentArea, view);
       } else if (activeTab === 'expenses') {
-        await renderBusinessExpenses(contentArea, view);
+        await renderBusinessExpenses(contentArea, view, { onNavigate: resolveTeleportTarget });
       } else if (activeTab === 'analytics') {
         await renderAnalyticsTab(contentArea, view);
       } else if (activeTab === 'server') {
@@ -1137,29 +1138,29 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     }
   }
 
+  function resolveTeleportTarget(target) {
+    const [rawSection, rawSearch] = String(target || '').split('?');
+    const section = rawSection === 'reports' ? 'analytics' : rawSection;
+    const urlSection = rawSection === 'analytics' ? 'reports' : rawSection;
+    const fullPath = adminPath(rawSearch ? `${urlSection}?${rawSearch}` : urlSection);
+    if (rawSection === 'orders') {
+      const qp = new URLSearchParams(rawSearch || '');
+      ordersStatus = qp.get('status') || '';
+      ordersSearch = qp.get('q') || '';
+      ordersPage = 1;
+    } else if (rawSection === 'returns') {
+      const qp = new URLSearchParams(rawSearch || '');
+      const st = qp.get('status') || '';
+      returnsStatus = st === 'open' ? '' : st;
+    }
+    navigatePath(fullPath);
+    activeTab = section || 'overview';
+    updateNavigation();
+    loadActiveTabData();
+  }
+
   // 1. Overview Tab
   async function renderOverviewTab(container, view) {
-    function resolveTeleportTarget(target) {
-      const [rawSection, rawSearch] = String(target || '').split('?');
-      const section = rawSection === 'reports' ? 'analytics' : rawSection;
-      const urlSection = rawSection === 'analytics' ? 'reports' : rawSection;
-      const fullPath = adminPath(rawSearch ? `${urlSection}?${rawSearch}` : urlSection);
-      if (rawSection === 'orders') {
-        const qp = new URLSearchParams(rawSearch || '');
-        ordersStatus = qp.get('status') || '';
-        ordersSearch = qp.get('q') || '';
-        ordersPage = 1;
-      } else if (rawSection === 'returns') {
-        const qp = new URLSearchParams(rawSearch || '');
-        const st = qp.get('status') || '';
-        returnsStatus = st === 'open' ? '' : st;
-      }
-      navigatePath(fullPath);
-      activeTab = section || 'overview';
-      updateNavigation();
-      loadActiveTabData();
-    }
-
     overviewView = mountOverviewCommandCenter(container, {
       isCurrent: () => view === viewGeneration && authenticated,
       ownerPreferences,
@@ -1241,6 +1242,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
   async function renderOrdersTab(container, view) {
     const qp = new URLSearchParams(window.location?.search || '');
     const orderId = qp.get('order_id');
+    const couponCode = qp.get('coupon') || '';
     const dateSingle = qp.get('date');
     const startDate = qp.get('start_date') || dateSingle || null;
     const endDate = qp.get('end_date') || dateSingle || null;
@@ -1255,6 +1257,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       pageSize: ADMIN_BATCH_SIZE,
       status: ordersStatus,
       search: ordersSearch,
+      couponCode,
       startDate,
       endDate,
       attention,
@@ -1267,6 +1270,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     function renderOrderActionsHtml(o) {
       const isBank = o.payment_method === 'bank_transfer';
+      const isPrepaid = isBank || o.payment_method === 'easypaisa';
       const isPaid = o.payment_status === 'verified';
       const isDelivered = o.order_status === 'delivered';
       const isCancelled = o.order_status === 'cancelled';
@@ -1311,7 +1315,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
             </button>
           ` : ''}
-          ${o.order_status === 'confirmed' && !hasShipment && !isCancelled && (!isBank || isPaid) ? `
+          ${o.order_status === 'confirmed' && !hasShipment && !isCancelled && (!isPrepaid || isPaid) ? `
             <button class="ord-action-btn is-sky btn-dispatch-order" data-order-id="${o.id}" data-tooltip="Dispatch courier" aria-label="Dispatch courier" title="Dispatch courier">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>
             </button>
@@ -1460,10 +1464,34 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
         <div class="ord-header-actions">
           ${orderId ? `<a class="admin-return-link" href="${adminPath('orders')}">Show all orders</a>` : ''}
+          ${couponCode ? `<button type="button" id="btn-clear-coupon-filter" class="cpn-filter-pill is-active" title="Clear coupon filter">Coupon: ${escapeHtml(couponCode)} ✕</button>` : ''}
           <button id="btn-review-expired-orders" class="ord-header-btn" data-tooltip="Check & flag expired bank transfers" aria-label="Check & flag expired bank transfers" title="Check & flag expired bank transfers">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             <span>Check Expired Bank</span>
           </button>
+        </div>
+
+        <div class="ord-filter-summary-bar">
+          <div class="ord-sum-card">
+            <span>Matching Orders</span>
+            <strong>${res.total ?? orders.length}</strong>
+            <small>${res.hold_review_total || 0} hold review due</small>
+          </div>
+          <div class="ord-sum-card">
+            <span>Booked Value</span>
+            <strong>${formatPkr(res.filtered_booked_minor ?? 0)}</strong>
+            <small>Delivered: ${formatPkr(res.filtered_delivered_minor ?? 0)}</small>
+          </div>
+          <div class="ord-sum-card">
+            <span>Promo Discounts</span>
+            <strong style="color: #A78BFA;">−${formatPkr(res.filtered_discount_minor ?? 0)}</strong>
+            <small>${couponCode ? `Filtered by ${escapeHtml(couponCode)}` : 'Across matching orders'}</small>
+          </div>
+          <div class="ord-sum-card">
+            <span>RTO Orders</span>
+            <strong style="color: ${(res.filtered_rto_count ?? 0) > 0 ? '#F87171' : '#34D399'};">${res.filtered_rto_count ?? 0}</strong>
+            <small>100% AlphaZee-borne RTO</small>
+          </div>
         </div>
 
         <div class="ord-toolbar">
@@ -1512,6 +1540,9 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     `;
 
     wireAzCopyButtons(container);
+    container.querySelector('#btn-clear-coupon-filter')?.addEventListener('click', () => {
+      resolveTeleportTarget('orders');
+    });
     const filter = container.querySelector('#admin-order-filters');
     if (filter) {
       filter.addEventListener('submit', event => {
@@ -1600,6 +1631,7 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             pageSize: ADMIN_BATCH_SIZE,
             status: ordersStatus,
             search: ordersSearch,
+            couponCode,
             startDate,
             endDate,
             attention,
@@ -2612,6 +2644,10 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     const totalVouchers = coupons.length;
     const activeVouchers = coupons.filter(c => c.is_active).length;
     const totalRedemptions = coupons.reduce((sum, c) => sum + (c.times_used || 0), 0);
+    const totalDeliveredDiscount = coupons.reduce((sum, c) => sum + (c.delivered_discount_minor || 0), 0);
+    const totalBookedDiscount = coupons.reduce((sum, c) => sum + (c.booked_discount_minor || 0), 0);
+    const totalDeliveredSales = coupons.reduce((sum, c) => sum + (c.delivered_sales_minor || 0), 0);
+    const totalBookedSales = coupons.reduce((sum, c) => sum + (c.booked_sales_minor || 0), 0);
     const countPct = coupons.filter(c => c.discount_type === 'percentage').length;
     const countFixed = coupons.filter(c => c.discount_type === 'fixed_amount').length;
     const countShip = coupons.filter(c => c.discount_type === 'free_shipping').length;
@@ -2668,6 +2704,9 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
                 <span>${c.times_used} ${c.usage_limit ? `/ ${c.usage_limit}` : 'uses'}</span>
                 <span>${c.usage_limit ? (c.times_used >= c.usage_limit ? 'Exhausted' : `${c.usage_limit - c.times_used} left`) : 'Unlimited'}</span>
               </div>
+              <div class="cpn-type-sub" style="margin-top:2px;">
+                Deliv ${c.delivered_orders_count || 0} · RTO ${c.rto_orders_count || 0} · Disc −${formatPkr(c.booked_discount_minor || 0)}
+              </div>
               ${c.usage_limit ? `
                 <div class="cpn-progress-bar">
                   <div class="cpn-progress-fill ${c.times_used >= c.usage_limit ? 'is-exhausted' : ''}" style="width: ${pct}%;"></div>
@@ -2683,6 +2722,12 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           </td>
           <td style="text-align: right;">
             <div class="cpn-action-group">
+              <button type="button" class="cpn-action-btn btn-coupon-orders" data-code="${escapeHtml(c.code)}" data-tooltip="View orders using ${escapeHtml(c.code)}" aria-label="View orders using ${escapeHtml(c.code)}" title="View orders">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+              </button>
+              <button type="button" class="cpn-action-btn btn-toggle-coupon" data-coupon-id="${c.id}" data-active="${c.is_active ? '1' : '0'}" data-tooltip="${c.is_active ? 'Pause coupon' : 'Activate coupon'}" aria-label="${c.is_active ? 'Pause coupon' : 'Activate coupon'}" title="${c.is_active ? 'Pause coupon' : 'Activate coupon'}">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${c.is_active ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>' : '<polygon points="5 3 19 12 5 21 5 3"/>'}</svg>
+              </button>
               <button type="button" class="cpn-action-btn is-copy btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Copy voucher code" aria-label="Copy voucher code ${escapeHtml(c.code)}" title="Copy voucher code">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
               </button>
@@ -2723,6 +2768,12 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             </div>
           </div>
           <div class="cpn-card-actions">
+            <button type="button" class="cpn-action-btn btn-coupon-orders" data-code="${escapeHtml(c.code)}" data-tooltip="View discounted orders" aria-label="View discounted orders" title="View orders">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+            </button>
+            <button type="button" class="cpn-action-btn btn-toggle-coupon" data-coupon-id="${c.id}" data-active="${c.is_active ? '1' : '0'}" data-tooltip="${c.is_active ? 'Pause coupon' : 'Activate coupon'}" aria-label="Toggle coupon status" title="${c.is_active ? 'Pause coupon' : 'Activate coupon'}">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${c.is_active ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>' : '<polygon points="5 3 19 12 5 21 5 3"/>'}</svg>
+            </button>
             <button type="button" class="cpn-action-btn is-copy btn-copy-coupon" data-code="${escapeHtml(c.code)}" data-tooltip="Copy voucher code" aria-label="Copy voucher code" title="Copy voucher code">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
             </button>
@@ -2800,6 +2851,28 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     }
 
     function attachRowListeners(scopeEl = container) {
+      scopeEl.querySelectorAll('.btn-coupon-orders').forEach(b => {
+        b.addEventListener('click', () => {
+          const code = b.getAttribute('data-code');
+          if (code) resolveTeleportTarget(`orders?coupon=${encodeURIComponent(code)}`);
+        });
+      });
+
+      scopeEl.querySelectorAll('.btn-toggle-coupon').forEach(b => {
+        b.addEventListener('click', async () => {
+          const id = b.getAttribute('data-coupon-id');
+          const curActive = b.getAttribute('data-active') === '1';
+          b.disabled = true;
+          try {
+            await updateAdminCoupon(id, { is_active: !curActive });
+            await loadActiveTabData();
+          } catch (error) {
+            alert(error.message || 'Unable to update coupon status.');
+            b.disabled = false;
+          }
+        });
+      });
+
       scopeEl.querySelectorAll('.btn-del-coupon').forEach(b => {
         b.addEventListener('click', async () => {
           const id = b.getAttribute('data-coupon-id');
@@ -2855,14 +2928,14 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
             <span class="cpn-kpi-sub">All-time promotional codes</span>
           </div>
           <div class="cpn-kpi-card">
-            <span class="cpn-kpi-label">Total Redemptions</span>
-            <span class="cpn-kpi-value">${totalRedemptions}</span>
-            <span class="cpn-kpi-sub">Customer orders discounted</span>
+            <span class="cpn-kpi-label">Discounts Granted</span>
+            <span class="cpn-kpi-value" style="color: #A78BFA;">−${formatPkr(totalBookedDiscount)}</span>
+            <span class="cpn-kpi-sub">Delivered: −${formatPkr(totalDeliveredDiscount)}</span>
           </div>
           <div class="cpn-kpi-card">
-            <span class="cpn-kpi-label">Campaign Types</span>
-            <span class="cpn-kpi-value" style="font-size: 1rem; margin-top: 5px;">${countPct} % · ${countFixed} PKR · ${countShip} Ship</span>
-            <span class="cpn-kpi-sub">Multi-tier discounts</span>
+            <span class="cpn-kpi-label">Revenue Driven</span>
+            <span class="cpn-kpi-value is-green">${formatPkr(totalDeliveredSales)}</span>
+            <span class="cpn-kpi-sub">Booked: ${formatPkr(totalBookedSales)} · ${countPct}% / ${countFixed} PKR / ${countShip} Ship</span>
           </div>
         </div>
 
@@ -2938,8 +3011,18 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
                   <input type="number" id="cpn-min-pkr" value="0" min="0" step="0.01" />
                 </div>
                 <div class="cpn-form-field" style="flex: 1;">
+                  <label for="cpn-max-pkr">Max Discount Cap (PKR)</label>
+                  <input type="number" id="cpn-max-pkr" placeholder="No cap" min="0" step="0.01" />
+                </div>
+              </div>
+              <div class="cpn-form-row">
+                <div class="cpn-form-field" style="flex: 1;">
                   <label for="cpn-limit">Usage Limit (Optional)</label>
                   <input type="number" id="cpn-limit" placeholder="Unlimited" min="1" />
+                </div>
+                <div class="cpn-form-field" style="flex: 1;">
+                  <label for="cpn-until">Valid Until (Optional)</label>
+                  <input type="datetime-local" id="cpn-until" />
                 </div>
               </div>
               <div id="cpn-error" class="cpn-form-error" style="display: none;"></div>
@@ -3022,9 +3105,13 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
       const rawValue = container.querySelector('#cpn-val').value.trim();
       const val = discountType === 'fixed_amount' ? parseCatalogPkr(rawValue) : discountType === 'free_shipping' ? 0 : Number(rawValue);
       const minimum = parseCatalogPkr(container.querySelector('#cpn-min-pkr').value || '0');
+      const maxCapRaw = (container.querySelector('#cpn-max-pkr')?.value || '').trim();
+      const maxCapMinor = maxCapRaw ? parseCatalogPkr(maxCapRaw) : null;
+      const validUntilRaw = container.querySelector('#cpn-until')?.value || '';
+      const validUntil = validUntilRaw ? new Date(validUntilRaw).toISOString() : null;
       const limitRaw = container.querySelector('#cpn-limit').value.trim();
       const usageLimit = limitRaw ? Number(limitRaw) : null;
-      if (val === null || minimum === null || (discountType === 'percentage' && (!Number.isInteger(val) || val < 1 || val > 100)) || (usageLimit !== null && (!Number.isInteger(usageLimit) || usageLimit < 1 || usageLimit > 2147483647))) {
+      if (val === null || minimum === null || (maxCapRaw && maxCapMinor === null) || (discountType === 'percentage' && (!Number.isInteger(val) || val < 1 || val > 100)) || (usageLimit !== null && (!Number.isInteger(usageLimit) || usageLimit < 1 || usageLimit > 2147483647))) {
         cpnError.textContent = 'Use exact PKR amounts, a whole percentage from 1–100 and a positive whole usage limit.';
         cpnError.style.display = 'block';
         return;
@@ -3040,7 +3127,9 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
           discount_type: discountType,
           discount_value: val,
           min_subtotal_minor: minimum,
+          max_discount_minor: maxCapMinor,
           usage_limit: usageLimit,
+          valid_until: validUntil,
         });
         closeModal();
         await loadActiveTabData();
@@ -3059,16 +3148,33 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
     if (view !== viewGeneration) return;
     const retPager = createClientLoadMore(returns, ADMIN_BATCH_SIZE);
 
+    const openRetCount = returns.filter(r => ['requested', 'approved', 'item_received', 'inspected_passed'].includes(r.status)).length;
+    const totalRefundApproved = returns.filter(r => r.status !== 'rejected' && r.return_type === 'refund_bank_transfer').reduce((s, r) => s + (r.refund_amount?.minor || 0), 0);
+    const totalRefundPaid = returns.reduce((s, r) => s + (r.refund_paid?.minor || 0), 0);
+    const totalRefundDue = returns.filter(r => r.status === 'completed' && r.return_type === 'refund_bank_transfer').reduce((s, r) => s + (r.refund_outstanding?.minor || 0), 0);
+    const totalRestockedCogs = returns.filter(r => r.status === 'completed').reduce((s, r) => s + (r.restocked_cost_minor || 0), 0);
+
     function renderReturnRowHtml(r) {
+      const prorationHint = (r.line_prorated_discount_minor || 0) > 0
+        ? `<div style="font-size: 0.7rem; color: #A78BFA; margin-top: 2px;">Gross ${formatPkr(r.line_gross_minor)} − ${escapeHtml(r.coupon_code_snapshot || 'Promo')} ${formatPkr(r.line_prorated_discount_minor)} = Max ${formatPkr(r.eligible_merchandise_refund_minor)}</div>`
+        : '';
       return `
       <tr class="az-virtual-row">
-        <td data-label="Return ID">${fmtCode(String(r.id).slice(0, 8))}${returnEvidence(r)}</td>
-        <td data-label="Type">${fmtLabel('return_type', r.return_type)}</td>
+        <td data-label="Return / Order">
+          <div>${fmtCode(String(r.id).slice(0, 8))}${returnEvidence(r)}</div>
+          ${r.order_number ? `<div><button type="button" class="invd-entity-link az-mono btn-ret-open-order" data-order-id="${escapeHtml(r.order_id)}">#${escapeHtml(r.order_number)}</button></div>` : ''}
+          ${r.customer_name ? `<div style="font-size: 0.72rem; color: var(--admin-text-muted);">${escapeHtml(r.customer_name)}</div>` : ''}
+        </td>
+        <td data-label="Type & Item">
+          <div>${fmtLabel('return_type', r.return_type)}</div>
+          ${r.product_title ? `<div style="font-size: 0.72rem; color: var(--admin-text-secondary); margin-top: 2px;">${escapeHtml(r.product_title)}${(r.variant_color || r.variant_size) ? ` (${escapeHtml([r.variant_color, r.variant_size].filter(Boolean).join(' / '))})` : ''}</div>` : ''}
+        </td>
         <td data-label="Reason">${fmtLabel('return_reason', r.reason)}</td>
         <td data-label="Customer note" style="color: var(--admin-text-secondary);">${escapeHtml(r.customer_notes || '—')}</td>
         <td data-label="Refund" style="text-align: right;">
           <div>${fmtMoney(r.refund_amount?.minor ?? 0)}</div>
           <div style="font-size: 0.72rem; color: var(--admin-text-muted); margin-top: 2px;">Paid: ${fmtMoney(r.refund_paid?.minor ?? 0)} · Due: ${fmtMoney(r.refund_outstanding?.minor ?? 0)}</div>
+          ${prorationHint}
           ${r.refund_adjustment ? `<div style="font-size: 0.72rem; color: var(--admin-text-secondary); margin-top: 2px;">${r.refund_adjustment.kind === 'shipping' ? 'Shipping reimbursement' : 'Goodwill'}: ${fmtMoney(r.refund_adjustment.amount_minor)} — ${escapeHtml(r.refund_adjustment.reason)}</div>` : ''}
         </td>
         <td data-label="Status">
@@ -3119,14 +3225,42 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     container.innerHTML = `
       <div>
-        <h3 style="font-size: 0.9375rem; font-weight: 700; margin-bottom: 12px;">Customer Return & Size Exchange Inquiries</h3>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <h3 style="font-size: 0.9375rem; font-weight: 700; margin: 0;">Customer Return & Size Exchange Inquiries</h3>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="btn-ret-to-rto" class="btn btn-secondary btn-sm">RTO Orders →</button>
+            <button type="button" id="btn-ret-to-losses" class="btn btn-secondary btn-sm">Loss Report →</button>
+          </div>
+        </div>
+        <div class="ret-kpi-strip">
+          <div class="ret-kpi-card">
+            <span>Open Returns / Exchanges</span>
+            <strong>${openRetCount}</strong>
+            <small>${returns.length} total matching</small>
+          </div>
+          <div class="ret-kpi-card">
+            <span>Refund Liabilities (Approved)</span>
+            <strong>${formatPkr(totalRefundApproved)}</strong>
+            <small>Paid: ${formatPkr(totalRefundPaid)} · Due: ${formatPkr(totalRefundDue)}</small>
+          </div>
+          <div class="ret-kpi-card">
+            <span>Restocked COGS Reversed</span>
+            <strong style="color: #34D399;">${formatPkr(totalRestockedCogs)}</strong>
+            <small>Returned to active inventory</small>
+          </div>
+          <div class="ret-kpi-card">
+            <span>100% AlphaZee Return Policy</span>
+            <strong style="color: #38BDF8;">RTO &amp; Return Freight</strong>
+            <small>Tracked in Reports &amp; Expenses</small>
+          </div>
+        </div>
         <form id="admin-return-filters" class="catalog-toolbar"><label>Return status<select name="status" class="admin-input"><option value="">All statuses</option>${['requested','approved','item_received','inspected_passed','completed','rejected'].map(s=>`<option value="${s}" ${s===returnsStatus?'selected':''}>${s}</option>`).join('')}</select></label><button type="submit" class="btn btn-secondary">Filter returns</button></form>
         <div class="az-table-wrap admin-returns-table-wrap">
           <table class="az-table admin-returns-table">
             <thead>
               <tr>
-                <th>Return ID</th>
-                <th>Type</th>
+                <th>Return / Order</th>
+                <th>Type &amp; Item</th>
                 <th>Reason</th>
                 <th>Customer note</th>
                 <th style="text-align: right;">Refund</th>
@@ -3143,8 +3277,19 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
     const returnFilter=container.querySelector('#admin-return-filters');
     returnFilter.addEventListener('submit',event=>{event.preventDefault();if(!canLeave())return;returnsStatus=returnFilter.querySelector('select').value;loadActiveTabData();});
+    container.querySelector('#btn-ret-to-rto')?.addEventListener('click', () => resolveTeleportTarget('orders?status=rto'));
+    container.querySelector('#btn-ret-to-losses')?.addEventListener('click', () => resolveTeleportTarget('reports?section=loss-breakdown'));
 
     function wireReturnRowActions(scopeEl = container) {
+    scopeEl.querySelectorAll('.btn-ret-open-order').forEach(b => b.addEventListener('click', () => {
+      const oid = b.getAttribute('data-order-id');
+      if (oid) {
+        navigatePath(adminPath(`orders/${encodeURIComponent(oid)}`));
+        activeTab = 'orders';
+        updateNavigation();
+        loadActiveTabData();
+      }
+    }));
     scopeEl.querySelectorAll('.btn-remit-replacement').forEach(button=>button.addEventListener('click',()=>openSettlement(button.getAttribute('data-shipment-id'),button,view)));
     scopeEl.querySelectorAll('.btn-approve-ret').forEach(b => {
       b.addEventListener('click', async () => {
@@ -4092,7 +4237,23 @@ export function createAdminConsoleModal({ page = false, initialTab = 'overview',
 
   // 7. Analytics & Financial Reports Tab (VF4)
   async function renderAnalyticsTab(container, view) {
-    await renderFinancialReports(container, view, ownerPreferences);
+    await renderFinancialReports(container, view, ownerPreferences, {
+      onNavigate: resolveTeleportTarget,
+      onOpenOrder: orderId => {
+        if (!orderId) return;
+        navigatePath(adminPath(`orders/${encodeURIComponent(orderId)}`));
+        activeTab = 'orders';
+        updateNavigation();
+        loadActiveTabData();
+      },
+      onSelectCustomer: customerId => {
+        if (!customerId) return;
+        navigatePath(adminPath(`customers/${encodeURIComponent(customerId)}`));
+        activeTab = 'customers';
+        updateNavigation();
+        loadActiveTabData();
+      },
+    });
   }
 
   // 8. Store Settings & Preferences Tab (VF6)

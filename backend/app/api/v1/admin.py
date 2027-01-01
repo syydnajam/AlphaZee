@@ -88,7 +88,7 @@ from app.schemas.admin import (
 )
 from app.schemas.catalog import CurrencyAmount
 from app.schemas.orders import OrderResponseSchema
-from app.schemas.promotions import CouponCreateRequest, CouponResponseSchema
+from app.schemas.promotions import CouponCreateRequest, CouponResponseSchema, CouponUpdateRequest
 from app.schemas.returns import (
     OrderReturnApproveRequest,
     OrderReturnCompleteRequest,
@@ -114,7 +114,7 @@ from app.services.overview_dashboard import (
 from app.services.finance import FinanceError, record_refund_execution, record_settlement
 from app.services.analytics import get_marketing_attribution_summary
 from app.services.customers import _calc_reliability_pct
-from app.services.financial_report import get_financial_summary
+from app.services.financial_report import get_financial_summary, get_single_order_economics
 from app.services.orders import (
     OrderNotCancellableError,
     mark_expired_bank_orders_for_review,
@@ -126,7 +126,13 @@ from app.services.orders import (
     resolve_payment_review,
     verify_bank_payment,
 )
-from app.services.promotions import create_coupon, delete_coupon, list_coupons
+from app.services.promotions import (
+    create_coupon,
+    delete_coupon,
+    get_coupon_financial_stats,
+    list_coupons,
+    update_coupon,
+)
 from app.services.returns import (
     approve_return_request,
     complete_return_and_restock,
@@ -773,6 +779,7 @@ def list_admin_orders(
     payment_method: Optional[str] = Query(None, description="Filter by payment method: cod, bank_transfer, easypaisa"),
     order_id: Optional[uuid.UUID] = Query(None),
     q: Optional[str] = Query(None, max_length=100),
+    coupon_code: Optional[str] = Query(None, max_length=50),
     start_date: Optional[date] = Query(None, description="Filter placed_at >= start_date (Asia/Karachi)"),
     end_date: Optional[date] = Query(None, description="Filter placed_at <= end_date (Asia/Karachi)"),
     attention: Optional[str] = Query(None, description="Filter by attention queue: review_due"),
@@ -792,10 +799,14 @@ def list_admin_orders(
             (Order.order_status == 'placed') & (Order.unconfirmed_hold_expires_at <= now)),
     )
     if order_id: base_stmt = base_stmt.where(Order.id == order_id)
-    if q and q.strip():
+    if isinstance(coupon_code, str) and coupon_code.strip():
+        base_stmt = base_stmt.where(func.upper(func.btrim(Order.coupon_code_snapshot)) == coupon_code.strip().upper())
+    if isinstance(q, str) and q.strip():
         term = '%' + q.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
         base_stmt = base_stmt.where(or_(Order.order_number.ilike(term, escape='\\'),
+                                       Order.customer_name.ilike(term, escape='\\'),
                                        Order.customer_phone.ilike(term, escape='\\'),
+                                       Order.coupon_code_snapshot.ilike(term, escape='\\'),
                                        Order.utm_source.ilike(term, escape='\\')))
     if isinstance(start_date, date) or isinstance(end_date, date):
         from app.services.financial_report import KARACHI_TZ
@@ -825,6 +836,19 @@ def list_admin_orders(
     count_stmt = select(func.count()).select_from(base_stmt.subquery())
     total = db.scalar(count_stmt) or 0
     hold_review_total = db.scalar(select(func.count()).select_from(Order).where(*holds_due)) or 0
+    filtered_subq = base_stmt.with_only_columns(
+        Order.order_status,
+        Order.total_minor,
+        Order.discount_amount_minor,
+    ).subquery()
+    fin_agg = db.execute(
+        select(
+            func.coalesce(func.sum(case((filtered_subq.c.order_status != "cancelled", filtered_subq.c.total_minor), else_=0)), 0),
+            func.coalesce(func.sum(case((filtered_subq.c.order_status != "cancelled", filtered_subq.c.discount_amount_minor), else_=0)), 0),
+            func.coalesce(func.sum(case((filtered_subq.c.order_status == "delivered", filtered_subq.c.total_minor), else_=0)), 0),
+            func.count().filter(filtered_subq.c.order_status == "rto"),
+        )
+    ).one()
 
     stmt = (
         base_stmt.options(
@@ -847,6 +871,10 @@ def list_admin_orders(
         page=page,
         page_size=page_size,
         hold_review_total=hold_review_total,
+        filtered_booked_minor=int(fin_agg[0] or 0),
+        filtered_discount_minor=int(fin_agg[1] or 0),
+        filtered_delivered_minor=int(fin_agg[2] or 0),
+        filtered_rto_count=int(fin_agg[3] or 0),
     )
 
 
@@ -1056,29 +1084,15 @@ def get_order_detail(
                 is_blacklisted=bool(customer.cod_blocked or customer.risk_flag == "watchlist"),
             )
 
-    outbound_shipping = sum((s.shipping_cost_minor or 0) for s in order.shipments)
-    rto_cost = sum((s.rto_courier_cost_minor or 0) for s in order.shipments)
-    refunded_sales = sum(
-        r.refund_amount_minor
-        for r in order.returns
-        if r.status == "completed" and r.return_type == "refund_bank_transfer"
-    )
-    returned_cogs = sum(
-        (r.restocked_cost_minor or 0)
-        for r in order.returns
-        if r.status == "completed"
-    )
-    if order.order_status in {"cancelled", "rto", "rto_initiated", "rto_delivered"}:
-        estimated_contribution_minor = -outbound_shipping - rto_cost
-    else:
-        estimated_contribution_minor = (
-            order.total_minor
-            - total_acquisition_cost_minor
-            - outbound_shipping
-            - rto_cost
-            - refunded_sales
-            + returned_cogs
-        )
+    econ = get_single_order_economics(db, order) or {}
+    outbound_shipping = int(econ.get("outbound_shipping_cost_minor", 0))
+    rto_cost = int(econ.get("rto_courier_cost_minor", 0))
+    extra_return_freight = int(econ.get("extra_return_freight_minor", 0))
+    damaged_writeoff = int(econ.get("damaged_writeoff_minor", 0))
+    refunded_sales = int(econ.get("refunded_sales_minor", 0))
+    returned_cogs = int(econ.get("returned_cogs_minor", 0))
+    attributed_overhead = int(econ.get("attributed_overhead_minor", 0))
+    estimated_contribution_minor = int(econ.get("estimated_contribution_minor", 0))
 
     from app.models.order_access import OrderAccessGrant
     from app.models.suppliers import UserAccount
@@ -1172,6 +1186,13 @@ def get_order_detail(
         payment_fraud_alerts=fraud_alerts,
         total_acquisition_cost_minor=total_acquisition_cost_minor,
         estimated_contribution_minor=estimated_contribution_minor,
+        outbound_shipping_cost_minor=outbound_shipping,
+        rto_courier_cost_minor=rto_cost,
+        extra_return_freight_minor=extra_return_freight,
+        damaged_writeoff_minor=damaged_writeoff,
+        refunded_sales_minor=refunded_sales,
+        returned_cogs_minor=returned_cogs,
+        attributed_overhead_minor=attributed_overhead,
     )
 
 
@@ -1613,7 +1634,8 @@ def get_admin_overview_dashboard(
     cache_key: str | None = None
     if cache.cache_enabled():
         scope = cache.db_scope(db)
-        cache_key = f"{cache.admin_overview_key(scope)}:dash:{preset}:{start_date}:{end_date}"
+        adm_ov_ep = cache.get_epochs_for_scope(scope, "adm_ov")[0]
+        cache_key = f"{cache.admin_overview_key(scope)}:dash:{adm_ov_ep}:{preset}:{start_date}:{end_date}"
         cached = cache.get_json(cache_key)
         if isinstance(cached, dict):
             try:
@@ -2479,9 +2501,11 @@ def get_profit_loss_endpoint(db: Session = Depends(get_db)) -> ProfitLossRespons
     summary="Get marketing UTM campaigns performance and discount breakdown",
 )
 def get_marketing_attribution_endpoint(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
     db: Session = Depends(get_db),
 ) -> MarketingAttributionResponseSchema:
-    channels_raw = get_marketing_attribution_summary(db)
+    channels_raw = get_marketing_attribution_summary(db, start_date=start_date, end_date=end_date)
     items = [
         MarketingAttributionItemSchema(
             utm_source=c["utm_source"],
@@ -2492,6 +2516,10 @@ def get_marketing_attribution_endpoint(
             formatted_revenue=CurrencyAmount.from_minor(c["revenue_minor"]).formatted,
             discount_minor=c["discount_minor"],
             formatted_discount=CurrencyAmount.from_minor(c["discount_minor"]).formatted,
+            delivered_orders_count=c.get("delivered_orders_count", 0),
+            delivered_revenue_minor=c.get("delivered_revenue_minor", 0),
+            formatted_delivered_revenue=CurrencyAmount.from_minor(c.get("delivered_revenue_minor", 0)).formatted,
+            rto_orders_count=c.get("rto_orders_count", 0),
         )
         for c in channels_raw
     ]
@@ -2504,33 +2532,77 @@ def get_marketing_attribution_endpoint(
 # --- Coupon Management ---
 
 
+def _coupon_to_schema(c, stats: dict[str, dict[str, int]]) -> CouponResponseSchema:
+    st = stats.get(str(c.code).upper(), {})
+    return CouponResponseSchema(
+        id=c.id,
+        code=c.code,
+        discount_type=c.discount_type,
+        discount_value=c.discount_value,
+        min_subtotal=CurrencyAmount.from_minor(c.min_subtotal_minor),
+        max_discount=CurrencyAmount.from_minor(c.max_discount_minor) if c.max_discount_minor else None,
+        usage_limit=c.usage_limit,
+        times_used=c.times_used,
+        valid_from=c.valid_from,
+        valid_until=c.valid_until,
+        is_active=c.is_active,
+        created_at=c.created_at,
+        booked_orders_count=st.get("booked_orders_count", 0),
+        delivered_orders_count=st.get("delivered_orders_count", 0),
+        rto_orders_count=st.get("rto_orders_count", 0),
+        cancelled_orders_count=st.get("cancelled_orders_count", 0),
+        booked_discount_minor=st.get("booked_discount_minor", 0),
+        delivered_discount_minor=st.get("delivered_discount_minor", 0),
+        booked_sales_minor=st.get("booked_sales_minor", 0),
+        delivered_sales_minor=st.get("delivered_sales_minor", 0),
+    )
+
+
 @router.get(
     "/coupons",
     response_model=list[CouponResponseSchema],
-    summary="List all promotional coupons",
+    summary="List all promotional coupons with order & discount impact",
 )
 def list_admin_coupons_endpoint(
     active_only: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> list[CouponResponseSchema]:
     coupons = list_coupons(db, active_only=active_only)
-    return [
-        CouponResponseSchema(
-            id=c.id,
-            code=c.code,
-            discount_type=c.discount_type,
-            discount_value=c.discount_value,
-            min_subtotal=CurrencyAmount.from_minor(c.min_subtotal_minor),
-            max_discount=CurrencyAmount.from_minor(c.max_discount_minor) if c.max_discount_minor else None,
-            usage_limit=c.usage_limit,
-            times_used=c.times_used,
-            valid_from=c.valid_from,
-            valid_until=c.valid_until,
-            is_active=c.is_active,
-            created_at=c.created_at,
+    stats = get_coupon_financial_stats(db)
+    return [_coupon_to_schema(c, stats) for c in coupons]
+
+
+@router.patch(
+    "/coupons/{coupon_id}",
+    response_model=CouponResponseSchema,
+    summary="Update or pause/activate an existing promotional coupon",
+)
+def update_admin_coupon_endpoint(
+    coupon_id: uuid.UUID,
+    payload: CouponUpdateRequest,
+    db: Session = Depends(get_db),
+) -> CouponResponseSchema:
+    coupon = update_coupon(
+        db,
+        coupon_id,
+        is_active=payload.is_active,
+        usage_limit=payload.usage_limit,
+        clear_usage_limit=payload.clear_usage_limit,
+        min_subtotal_minor=payload.min_subtotal_minor,
+        max_discount_minor=payload.max_discount_minor,
+        clear_max_discount=payload.clear_max_discount,
+        valid_until=payload.valid_until,
+        clear_valid_until=payload.clear_valid_until,
+    )
+    if coupon is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Coupon {coupon_id} not found.",
         )
-        for c in coupons
-    ]
+    db.commit()
+    db.refresh(coupon)
+    stats = get_coupon_financial_stats(db)
+    return _coupon_to_schema(coupon, stats)
 
 
 @router.post(
@@ -2613,7 +2685,20 @@ def list_admin_returns_endpoint(
     return_status: Optional[str] = Query(default=None, alias="status"),
     db: Session = Depends(get_db),
 ) -> list[AdminOrderReturnResponse]:
-    returns = list_order_returns(db, order_id=order_id, status=return_status)
+    stmt = (
+        select(OrderReturn)
+        .options(
+            joinedload(OrderReturn.order).selectinload(Order.lines),
+            joinedload(OrderReturn.order).selectinload(Order.shipments),
+            selectinload(OrderReturn.refund_executions),
+        )
+        .order_by(OrderReturn.created_at.desc())
+    )
+    if order_id is not None:
+        stmt = stmt.where(OrderReturn.order_id == order_id)
+    if return_status is not None:
+        stmt = stmt.where(OrderReturn.status == return_status)
+    returns = db.scalars(stmt).unique().all()
     return [
         AdminOrderReturnResponse.from_return(r)
         for r in returns

@@ -10,6 +10,7 @@ import {
   createBusinessExpense,
   fetchBusinessExpenses,
   fetchBusinessExpenseSummary,
+  updateBusinessExpense,
 } from '../../utils/api.js';
 
 const CATEGORY_LABELS = {
@@ -32,30 +33,73 @@ const PAYMENT_METHOD_LABELS = {
   unpaid_accrual: 'Unpaid Accrual',
 };
 
-export async function renderBusinessExpenses(container, viewGenerationRef) {
+export async function renderBusinessExpenses(container, viewGenerationRef, callbacks = {}) {
+  const { onNavigate = null } = callbacks;
   let expenses = [];
   let summary = {
-    total_incurred_minor: 0,
-    total_paid_minor: 0,
-    total_accrued_minor: 0,
-    categories: {},
+    total_expenses_minor: 0,
+    paid_expenses_minor: 0,
+    unpaid_expenses_minor: 0,
+    category_totals: {},
   };
 
-  let filterCategory = '';
+  const qp = typeof window !== 'undefined' && window.location?.search
+    ? new URLSearchParams(window.location.search)
+    : new URLSearchParams();
+
+  let startDate = qp.get('start_date') || '';
+  let endDate = qp.get('end_date') || '';
+  let selectedPreset = qp.get('preset') || (startDate || endDate ? 'custom' : 'all_time');
+  let filterCategory = qp.get('category') || '';
   let filterPaymentMethod = '';
   let filterIsPaid = '';
+
+  function setDatePreset(preset) {
+    selectedPreset = preset;
+    const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Karachi' }));
+    const pad = n => String(n).padStart(2, '0');
+    const toIso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    if (preset === 'all_time') {
+      startDate = '';
+      endDate = '';
+    } else if (preset === 'today') {
+      startDate = toIso(now);
+      endDate = startDate;
+    } else if (preset === '7d') {
+      startDate = toIso(new Date(now.getTime() - 6 * 86400000));
+      endDate = toIso(now);
+    } else if (preset === '30d') {
+      startDate = toIso(new Date(now.getTime() - 29 * 86400000));
+      endDate = toIso(now);
+    } else if (preset === 'this_month') {
+      startDate = toIso(new Date(now.getFullYear(), now.getMonth(), 1));
+      endDate = toIso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+    } else if (preset === 'last_month') {
+      startDate = toIso(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+      endDate = toIso(new Date(now.getFullYear(), now.getMonth(), 0));
+    }
+  }
+  if (!startDate && !endDate && selectedPreset && selectedPreset !== 'all_time' && selectedPreset !== 'custom') {
+    setDatePreset(selectedPreset);
+  }
 
   async function loadData() {
     try {
       const params = {};
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
       if (filterCategory) params.category = filterCategory;
       if (filterPaymentMethod) params.payment_method = filterPaymentMethod;
       if (filterIsPaid === 'true') params.is_paid = true;
       if (filterIsPaid === 'false') params.is_paid = false;
 
+      const summaryParams = {};
+      if (startDate) summaryParams.start_date = startDate;
+      if (endDate) summaryParams.end_date = endDate;
+
       const [listRes, summaryRes] = await Promise.all([
         fetchBusinessExpenses(params),
-        fetchBusinessExpenseSummary(),
+        fetchBusinessExpenseSummary(summaryParams),
       ]);
 
       expenses = listRes.expenses || [];
@@ -120,6 +164,11 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
           <td style="color: rgba(255, 255, 255, 0.5); max-width: 220px; font-size: 0.6875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(e.notes || '')}">
             ${escapeHtml(e.notes || '—')}
           </td>
+          <td style="text-align: right; white-space: nowrap;">
+            <button type="button" class="exp-icon-btn btn-edit-expense" data-expense-id="${escapeHtml(e.id)}" data-tooltip="${isPaid ? 'Edit expense' : 'Mark paid / Edit'}" aria-label="Edit expense" title="${isPaid ? 'Edit expense' : 'Mark paid / Edit'}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </button>
+          </td>
         </tr>
       `;
     }
@@ -152,6 +201,9 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
             </div>
           </div>
           ${e.notes ? `<div class="exp-card-bot"><span>Note:</span> <span style="color: rgba(255, 255, 255, 0.65);">${escapeHtml(e.notes)}</span></div>` : ''}
+          <div style="display:flex; justify-content:flex-end; padding-top:6px;">
+            <button type="button" class="btn btn-secondary btn-sm btn-edit-expense" data-expense-id="${escapeHtml(e.id)}">${isPaid ? 'Edit' : 'Mark Paid / Edit'}</button>
+          </div>
         </div>
       `;
     }
@@ -175,10 +227,28 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
               <p class="exp-subtitle">Authoritative operating overhead, RTO freight absorption, & settlements.</p>
             </div>
           </div>
-          <!-- Rule 2: Compact Semantic Icon Button with Micro-Tooltip -->
-          <button type="button" id="btn-open-record-expense" class="exp-icon-btn exp-icon-btn-accent" data-tooltip="Record business expense or freight" aria-label="Record business expense" title="Record Business Expense">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            ${onNavigate ? `<button type="button" id="btn-exp-to-pnl" class="btn btn-secondary btn-sm">View in P&amp;L →</button>` : ''}
+            <button type="button" id="btn-open-record-expense" class="exp-icon-btn exp-icon-btn-accent" data-tooltip="Record business expense or freight" aria-label="Record business expense" title="Record Business Expense">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="rep-toolbar-filters" style="background: #14171D; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 10px 14px;">
+          <div class="rep-date-rail">
+            ${[['today', 'Today'], ['7d', '7D'], ['30d', '30D'], ['this_month', 'This Month'], ['last_month', 'Last Month'], ['all_time', 'All Time']].map(([val, lbl]) => `
+              <button type="button" class="btn-exp-preset rep-preset-pill ${selectedPreset === val ? 'active' : ''}" data-preset="${val}">${lbl}</button>
+            `).join('')}
+          </div>
+          <div class="rep-custom-date">
+            <input type="date" id="exp-filter-start" value="${escapeHtml(startDate)}" class="rep-date-input" aria-label="Expense start date" />
+            <span style="color: rgba(255, 255, 255, 0.4); font-size: 0.75rem;">to</span>
+            <input type="date" id="exp-filter-end" value="${escapeHtml(endDate)}" class="rep-date-input" aria-label="Expense end date" />
+            <button type="button" id="btn-exp-apply-dates" class="rep-icon-btn is-apply" data-tooltip="Apply date filter" aria-label="Apply date filter" title="Apply date filter">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+            </button>
+          </div>
         </div>
 
         <!-- 4-Card Executive Treasury Grid -->
@@ -186,7 +256,7 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
           <div class="exp-kpi-card">
             <div class="exp-kpi-label">Total Incurred Expenses</div>
             <div id="kpi-total-incurred" class="exp-kpi-val">${escapeHtml(formatPkr(totalMinor))}</div>
-            <div class="exp-kpi-sub">Operating, freight & marketing costs</div>
+            <div class="exp-kpi-sub">P&amp;L Overhead: ${escapeHtml(formatPkr(summary.overhead_in_pnl_minor ?? 0))} · Deduped: ${escapeHtml(formatPkr(summary.linked_evidence_deduplicated_minor ?? 0))}</div>
           </div>
 
           <div class="exp-kpi-card">
@@ -254,10 +324,11 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
                   <th>Status</th>
                   <th style="text-align: right;">Amount (PKR)</th>
                   <th>Notes</th>
+                  <th style="text-align: right;">Edit</th>
                 </tr>
               </thead>
               <tbody id="expense-table-body">
-                ${rowsHtml.length ? rowsHtml : '<tr><td colspan="7" style="padding: 32px 12px; text-align: center; color: rgba(255,255,255,0.4);">No business expenses recorded matching the selected filters.</td></tr>'}
+                ${rowsHtml.length ? rowsHtml : '<tr><td colspan="8" style="padding: 32px 12px; text-align: center; color: rgba(255,255,255,0.4);">No business expenses recorded matching the selected filters.</td></tr>'}
               </tbody>
             </table>
           </div>
@@ -322,10 +393,36 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
     }
     updateExpensesFooter();
 
-    // Wire Modal Trigger
+    // Wire Modal Trigger & Edit Triggers
+    container.querySelector('#btn-exp-to-pnl')?.addEventListener('click', () => {
+      const q = new URLSearchParams();
+      if (selectedPreset && selectedPreset !== 'custom') q.set('preset', selectedPreset);
+      if (startDate) q.set('start_date', startDate);
+      if (endDate) q.set('end_date', endDate);
+      q.set('section', 'pnl-result');
+      onNavigate?.(`reports?${q.toString()}`);
+    });
+    container.querySelectorAll('.btn-exp-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setDatePreset(btn.getAttribute('data-preset'));
+        loadData();
+      });
+    });
+    container.querySelector('#btn-exp-apply-dates')?.addEventListener('click', () => {
+      startDate = container.querySelector('#exp-filter-start')?.value || '';
+      endDate = container.querySelector('#exp-filter-end')?.value || '';
+      selectedPreset = 'custom';
+      loadData();
+    });
     container.querySelector('#btn-open-record-expense')?.addEventListener('click', () => {
       openRecordExpenseModal({
         onSuccess: () => loadData(),
+      });
+    });
+    container.querySelectorAll('.btn-edit-expense').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const exp = expenses.find(item => item.id === btn.getAttribute('data-expense-id'));
+        if (exp) openRecordExpenseModal({ existingExpense: exp, onSuccess: () => loadData() });
       });
     });
   }
@@ -333,16 +430,18 @@ export async function renderBusinessExpenses(container, viewGenerationRef) {
   await loadData();
 }
 
-export function openRecordExpenseModal({ onSuccess = () => {} } = {}) {
+export function openRecordExpenseModal({ existingExpense = null, onSuccess = () => {} } = {}) {
+  const isEdit = Boolean(existingExpense);
   const modal = document.createElement('div');
   modal.className = 'expense-modal modal-container is-open';
   modal.id = 'record-expense-modal';
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', 'Record Business Expense');
+  modal.setAttribute('aria-label', isEdit ? 'Edit Business Expense' : 'Record Business Expense');
   modal.style.cssText = 'position: fixed; inset: 0; z-index: 1050; display: flex; align-items: center; justify-content: center;';
 
   const todayStr = new Date().toISOString().split('T')[0];
+  const isLinked = Boolean(existingExpense?.linked_shipment_id || existingExpense?.linked_courier_settlement_id);
 
   modal.innerHTML = `
     <div class="drawer-backdrop" style="position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px); z-index: 1051;"></div>
@@ -353,7 +452,7 @@ export function openRecordExpenseModal({ onSuccess = () => {} } = {}) {
         <div style="display: flex; align-items: center; gap: 8px;">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           <h3 style="font-size: 1rem; font-weight: 700; margin: 0; color: #FFFFFF;">
-            Record Business Expense
+            ${isEdit ? 'Edit / Mark Paid Expense' : 'Record Business Expense'}
           </h3>
         </div>
         <!-- Rule 2: Compact Semantic Close Button -->
@@ -366,19 +465,19 @@ export function openRecordExpenseModal({ onSuccess = () => {} } = {}) {
       <form id="record-expense-form" style="display: flex; flex-direction: column; gap: 12px;">
         <div class="exp-form-group">
           <label class="exp-form-label">Expense Category *</label>
-          <select id="exp-category" class="exp-input" required>
-            ${Object.entries(CATEGORY_LABELS).map(([val, label]) => `<option value="${val}">${label}</option>`).join('')}
+          <select id="exp-category" class="exp-input" required ${isLinked ? 'disabled' : ''}>
+            ${Object.entries(CATEGORY_LABELS).map(([val, label]) => `<option value="${val}" ${existingExpense?.category === val ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
         </div>
 
         <div class="exp-form-grid">
           <div class="exp-form-group">
             <label class="exp-form-label">Amount (PKR) *</label>
-            <input type="number" id="exp-amount" class="exp-input" min="0.01" step="0.01" required placeholder="1500.00" />
+            <input type="number" id="exp-amount" class="exp-input" min="0.01" step="0.01" required placeholder="1500.00" value="${existingExpense ? (existingExpense.amount_minor / 100).toFixed(2) : ''}" ${isLinked ? 'disabled' : ''} />
           </div>
           <div class="exp-form-group">
             <label class="exp-form-label">Incurred Date *</label>
-            <input type="date" id="exp-incurred-date" class="exp-input" value="${todayStr}" required />
+            <input type="date" id="exp-incurred-date" class="exp-input" value="${escapeHtml(existingExpense?.incurred_date || todayStr)}" required />
           </div>
         </div>
 
@@ -386,29 +485,29 @@ export function openRecordExpenseModal({ onSuccess = () => {} } = {}) {
           <div class="exp-form-group">
             <label class="exp-form-label">Payment Method *</label>
             <select id="exp-payment-method" class="exp-input" required>
-              ${Object.entries(PAYMENT_METHOD_LABELS).map(([val, label]) => `<option value="${val}">${label}</option>`).join('')}
+              ${Object.entries(PAYMENT_METHOD_LABELS).map(([val, label]) => `<option value="${val}" ${existingExpense?.payment_method === val ? 'selected' : ''}>${label}</option>`).join('')}
             </select>
           </div>
           <div class="exp-form-group">
             <label class="exp-form-label">Paid Date (Leave empty if unpaid)</label>
-            <input type="date" id="exp-paid-date" class="exp-input" value="${todayStr}" />
+            <input type="date" id="exp-paid-date" class="exp-input" value="${escapeHtml(isEdit ? (existingExpense?.paid_date || '') : todayStr)}" />
           </div>
         </div>
 
         <div class="exp-form-grid">
           <div class="exp-form-group">
             <label class="exp-form-label">Payee / Vendor Name</label>
-            <input type="text" id="exp-payee" class="exp-input" placeholder="e.g. Trax Logistics, Packaging Depot" maxlength="200" />
+            <input type="text" id="exp-payee" class="exp-input" placeholder="e.g. Trax Logistics, Packaging Depot" maxlength="200" value="${escapeHtml(existingExpense?.payee || '')}" />
           </div>
           <div class="exp-form-group">
             <label class="exp-form-label">Invoice / Reference #</label>
-            <input type="text" id="exp-reference" class="exp-input" placeholder="e.g. INV-2026-004, TRX-9923" maxlength="100" />
+            <input type="text" id="exp-reference" class="exp-input" placeholder="e.g. INV-2026-004, TRX-9923" maxlength="100" value="${escapeHtml(existingExpense?.reference || '')}" />
           </div>
         </div>
 
         <div class="exp-form-group">
           <label class="exp-form-label">Description / Notes</label>
-          <textarea id="exp-notes" class="exp-input" rows="2" placeholder="Details about this expense, batch size, or tracking link..." style="resize: vertical;"></textarea>
+          <textarea id="exp-notes" class="exp-input" rows="2" placeholder="Details about this expense, batch size, or tracking link..." style="resize: vertical;">${escapeHtml(existingExpense?.notes || '')}</textarea>
         </div>
 
         <div id="exp-error" style="display: none; color: #F87171; font-size: 0.75rem; font-weight: 600;"></div>
@@ -418,7 +517,7 @@ export function openRecordExpenseModal({ onSuccess = () => {} } = {}) {
             Cancel
           </button>
           <button type="submit" id="btn-submit-expense" class="btn btn-primary" style="padding: 6px 18px; font-size: 0.75rem;">
-            Save Expense
+            ${isEdit ? 'Save Changes' : 'Save Expense'}
           </button>
         </div>
       </form>
@@ -475,16 +574,28 @@ export function openRecordExpenseModal({ onSuccess = () => {} } = {}) {
     submitBtn.textContent = 'Saving...';
 
     try {
-      await createBusinessExpense({
-        category,
-        amount_minor: amountMinor,
-        incurred_date: incurredDate,
-        payment_method: paymentMethod,
-        paid_date: paidDate,
-        payee,
-        reference,
-        notes,
-      });
+      if (isEdit) {
+        await updateBusinessExpense(existingExpense.id, {
+          ...(isLinked ? {} : { category, amount_minor: amountMinor }),
+          incurred_date: incurredDate,
+          payment_method: paymentMethod,
+          paid_date: paidDate,
+          payee,
+          reference,
+          notes,
+        });
+      } else {
+        await createBusinessExpense({
+          category,
+          amount_minor: amountMinor,
+          incurred_date: incurredDate,
+          payment_method: paymentMethod,
+          paid_date: paidDate,
+          payee,
+          reference,
+          notes,
+        });
+      }
 
       close();
       onSuccess();
