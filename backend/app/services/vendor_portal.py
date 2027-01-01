@@ -480,11 +480,22 @@ def update_vendor_counted_quantity(
     db.flush()
 
     from app.services.stock_safety import has_open_shortage
-    new_available = 0 if has_open_shortage(db, sv.id) else max(0, counted_quantity - held_reservations)
+    now = _utcnow()
+    active_cart_held = int(
+        db.scalar(
+            select(func.coalesce(func.sum(CartHold.quantity), 0)).where(
+                CartHold.supplier_variant_id == sv.id,
+                CartHold.expires_at > now,
+            )
+        )
+        or 0
+    )
+    total_held = held_reservations + active_cart_held
+    new_available = 0 if has_open_shortage(db, sv.id) else max(0, counted_quantity - total_held)
     return {
         "variant_id": variant_id,
         "allocated_on_hand": counted_quantity,
-        "held_quantity": held_reservations,
+        "held_quantity": total_held,
         "available_quantity": new_available,
         "version": balance.version,
         "shortage_detected": False,

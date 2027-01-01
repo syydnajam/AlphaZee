@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models.catalog import AvailabilityStatus, Collection, Product, Variant
+from app.models.catalog import AvailabilityStatus, Collection, Product, ProductCollection, Variant
 from app.models.inventory import CartHold, InventoryBalance, StockReservation, SupplierVariant
 from app.models.suppliers import Supplier
 from app.models.vendor_portal import VendorStockShortage
@@ -73,6 +73,20 @@ def compute_stock_event_items(variant_ids: Sequence[int], db: Session) -> list[d
         for p in db.scalars(select(Product).where(Product.id.in_(product_ids))).all()
     } if product_ids else {}
     collection_ids = list({p.collection_id for p in products.values() if p.collection_id})
+    m2m_rows = (
+        db.execute(
+            select(ProductCollection.product_id, ProductCollection.collection_id).where(
+                ProductCollection.product_id.in_(product_ids)
+            )
+        ).all()
+        if product_ids
+        else []
+    )
+    m2m_by_product: dict[str, set[str]] = {}
+    for pid, cid in m2m_rows:
+        m2m_by_product.setdefault(pid, set()).add(cid)
+        if cid not in collection_ids:
+            collection_ids.append(cid)
     collections = {
         c.id: c
         for c in db.scalars(select(Collection).where(Collection.id.in_(collection_ids))).all()
@@ -158,11 +172,18 @@ def compute_stock_event_items(variant_ids: Sequence[int], db: Session) -> list[d
         ownership_review = bool(balance and balance.ownership_review_required)
         available = 0 if (has_shortage or ownership_review or sv is None) else max(0, physical - order_held - cart_held)
 
+        linked_cids = set(m2m_by_product.get(v.product_id, set()))
+        if product and product.collection_id:
+            linked_cids.add(product.collection_id)
+        collection_ok = (
+            len(linked_cids) == 0
+            or any((c := collections.get(cid)) is not None and c.is_active for cid in linked_cids)
+        )
         product_publishable = bool(
             product is not None
             and product.is_active
             and product.status == "published"
-            and (product.collection_id is None or (collection is not None and collection.is_active))
+            and collection_ok
         )
         sv_eligible = bool(
             sv is not None
@@ -211,6 +232,7 @@ def compute_stock_event_items(variant_ids: Sequence[int], db: Session) -> list[d
                 "stock_status": stock_status,
                 "low_stock_count": low_stock_count,
                 "cart_held_any": cart_held_any,
+                "hold_backed": bool(meta_sellable and physical >= order_held + cart_held),
             },
         })
     return items
@@ -253,47 +275,50 @@ async def subscribe_stock_updates() -> AsyncIterator[list[dict]]:
     """
     redis_url = (settings.redis_url or "").strip()
     if redis_url:
-        client: aioredis.Redis | None = None
-        pubsub = None
-        try:
-            client = aioredis.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_connect_timeout=float(settings.redis_socket_timeout_seconds),
-            )
-            pubsub = client.pubsub()
-            await pubsub.subscribe(STOCK_UPDATES_CHANNEL)
-            while True:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=25.0)
-                if msg is None:
-                    yield []  # Keepalive tick
-                    continue
-                raw = msg.get("data")
-                if not raw:
-                    continue
-                try:
-                    data = json.loads(raw)
-                    variants = data.get("variants") or []
-                    if variants:
-                        yield variants
-                except Exception:
-                    continue
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.warning("Redis SSE subscriber failed (%s); switching to local stream", type(exc).__name__)
-        finally:
-            if pubsub is not None:
-                try:
-                    await pubsub.unsubscribe(STOCK_UPDATES_CHANNEL)
-                    await pubsub.close()
-                except Exception:
-                    pass
-            if client is not None:
-                try:
-                    await client.aclose()
-                except Exception:
-                    pass
+        while True:
+            client: aioredis.Redis | None = None
+            pubsub = None
+            try:
+                client = aioredis.from_url(
+                    redis_url,
+                    decode_responses=True,
+                    socket_connect_timeout=float(settings.redis_socket_timeout_seconds),
+                )
+                pubsub = client.pubsub()
+                await pubsub.subscribe(STOCK_UPDATES_CHANNEL)
+                while True:
+                    msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=25.0)
+                    if msg is None:
+                        yield []  # Keepalive tick
+                        continue
+                    raw = msg.get("data")
+                    if not raw:
+                        continue
+                    try:
+                        data = json.loads(raw)
+                        variants = data.get("variants") or []
+                        if variants:
+                            yield variants
+                    except Exception:
+                        continue
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Redis SSE subscriber transient error (%s); reconnecting in 1s", type(exc).__name__)
+                await asyncio.sleep(1.0)
+                yield []
+            finally:
+                if pubsub is not None:
+                    try:
+                        await pubsub.unsubscribe(STOCK_UPDATES_CHANNEL)
+                        await pubsub.close()
+                    except Exception:
+                        pass
+                if client is not None:
+                    try:
+                        await client.aclose()
+                    except Exception:
+                        pass
 
     # Local in-process fallback (used when Redis is disabled or unavailable)
     loop = asyncio.get_running_loop()

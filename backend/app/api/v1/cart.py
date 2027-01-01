@@ -39,6 +39,7 @@ class CartHoldItemResponse(BaseModel):
     expires_at: Optional[datetime] = None
     extended_once: bool = False
     released: bool = False
+    backed: bool = True
 
 
 class CartHoldListResponse(BaseModel):

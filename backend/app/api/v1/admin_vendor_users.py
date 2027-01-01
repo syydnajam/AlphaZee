@@ -201,6 +201,8 @@ def resolve_shortage_endpoint(
             resolution_note=payload.resolution_note,
         )
         db.commit()
+        from app.services.stock_events import publish_stock_update
+        publish_stock_update([s.variant_id], db)
         return VendorShortageResponse(
             id=s.id,
             variant_id=s.variant_id,

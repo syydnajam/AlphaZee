@@ -442,3 +442,78 @@ def test_dispatch_decrements_on_hand_and_clears_order_held(db_session, client):
     assert v_items[0]["order_held_quantity"] == 0
     assert v_items[0]["cart_held_quantity"] == 0
     assert v_items[0]["available_quantity"] == 2
+
+
+def test_vendor_count_update_includes_cart_holds_and_shortage_unbacks_cart_hold(db_session, sample_password_hash):
+    from app.services.cart_holds import get_session_cart_holds, upsert_cart_hold
+    from app.services.stock_events import compute_stock_event_items
+    from app.services.vendor_portal import report_vendor_shortage, update_vendor_counted_quantity
+
+    _, supplier, _, variant, sv, bal = _seed_catalog_and_stock(db_session, on_hand=3)
+    vendor_user, _, _ = _make_vendor_principal(db_session, supplier, sample_password_hash)
+
+    # Shopper holds 2 units in cart
+    upsert_cart_hold(db_session, "sess_hash_backed_1", variant.id, 2)
+    db_session.flush()
+
+    # Vendor updates physical count to 4: held_quantity must include the 2 cart holds, available = 2
+    res = update_vendor_counted_quantity(
+        db_session,
+        vendor_id=supplier.id,
+        vendor_user=vendor_user,
+        variant_id=variant.id,
+        counted_quantity=4,
+        expected_version=bal.version,
+        reason="manual_count",
+    )
+    assert res["shortage_detected"] is False
+    assert res["allocated_on_hand"] == 4
+    assert res["held_quantity"] == 2
+    assert res["available_quantity"] == 2
+
+    ev_ok = compute_stock_event_items([variant.id], db_session)[0]
+    assert ev_ok["public"]["hold_backed"] is True
+    assert get_session_cart_holds(db_session, "sess_hash_backed_1")[0]["backed"] is True
+
+    # Vendor reports a shortage (physical actually 0): hold_backed and backed must flip to False
+    report_vendor_shortage(
+        db_session,
+        vendor_id=supplier.id,
+        vendor_user=vendor_user,
+        variant_id=variant.id,
+        reported_count=0,
+        note="Damaged batch",
+    )
+    db_session.flush()
+
+    ev_short = compute_stock_event_items([variant.id], db_session)[0]
+    assert ev_short["public"]["availability"] == "unavailable"
+    assert ev_short["public"]["stock_status"] == "out_of_stock"
+    assert ev_short["public"]["hold_backed"] is False
+    assert get_session_cart_holds(db_session, "sess_hash_backed_1")[0]["backed"] is False
+
+
+def test_m2m_collection_visibility_in_stock_event_items(db_session):
+    from app.models.catalog import ProductCollection
+    from app.services.stock_events import compute_stock_event_items
+
+    col, _, prod, variant, _, _ = _seed_catalog_and_stock(db_session, on_hand=2)
+    inactive_col = Collection(
+        id=f"col-inact-{uuid.uuid4().hex[:6]}",
+        slug=f"col-inact-{uuid.uuid4().hex[:6]}",
+        name="Inactive Primary",
+        is_active=False,
+        display_order=2,
+    )
+    db_session.add(inactive_col)
+    db_session.flush()
+
+    # Primary collection_id inactive, but M2M link to active `col` exists -> still publishable
+    prod.collection_id = inactive_col.id
+    db_session.add(ProductCollection(product_id=prod.id, collection_id=col.id))
+    db_session.flush()
+
+    ev = compute_stock_event_items([variant.id], db_session)[0]
+    assert ev["public"]["availability"] == "available"
+    assert ev["public"]["stock_status"] in ("in_stock", "low_stock")
+

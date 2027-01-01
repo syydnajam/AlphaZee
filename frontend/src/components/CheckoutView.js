@@ -7,7 +7,7 @@ import { formatPkr } from '../utils/money.js';
 import { getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeLogistics.js';
 import { escapeHtml, createSafeImageElement } from '../utils/dom.js';
 import { formatHoldCountdown } from '../utils/stockStatus.js';
-import { abandonPendingOrder, fetchCheckoutQuote, submitOrder, uploadReceiptFile, validateCoupon, recoverPendingOrder, getPendingCheckoutAttempt, ApiError } from '../utils/api.js';
+import { abandonPendingOrder, fetchCheckoutQuote, submitOrder, uploadReceiptFile, validateCoupon, recoverPendingOrder, getPendingCheckoutAttempt, subscribeStockStream, ApiError } from '../utils/api.js';
 import { getStoredUtmParams } from '../utils/utm.js';
 import { trackFunnelEvent } from '../utils/funnelTracker.js';
 import {
@@ -1441,6 +1441,8 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
   modal.querySelector('#checkout-start-over').addEventListener('click', () =>
     resolvePreviousOrder(pending => abandonPendingOrder(pending.key), 'Checking whether the previous attempt can be closed…'));
   let checkoutHoldTicker = null;
+  let lastAutoExtendAt = 0;
+  let unsubscribeCheckoutStream = null;
 
   function startCheckoutHoldTicker() {
     stopCheckoutHoldTicker();
@@ -1449,6 +1451,7 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
       const state = cart.getState();
       const now = Date.now();
       let needsFullRender = false;
+      let shouldTryExtend = false;
       for (const item of state.items) {
         if (!item.hold_expires_at && !item.hold_expired) continue;
         const holdInfo = formatHoldCountdown(item.hold_expires_at, now, item.hold_expired);
@@ -1456,10 +1459,20 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
         if (holdInfo.status === 'expired' && !item.hold_expired) {
           item.hold_expired = true;
           needsFullRender = true;
-        } else if (pill && holdInfo.status !== 'none') {
-          pill.className = `hold-timer-pill hold-timer-${holdInfo.status} price-tabular`;
-          pill.textContent = holdInfo.label;
+        } else {
+          const remMs = item.hold_expires_at ? Date.parse(item.hold_expires_at) - now : 0;
+          if (remMs > 0 && remMs < 5 * 60 * 1000 && !item.hold_expired) {
+            shouldTryExtend = true;
+          }
+          if (pill && holdInfo.status !== 'none') {
+            pill.className = `hold-timer-pill hold-timer-${holdInfo.status} price-tabular`;
+            pill.textContent = holdInfo.label;
+          }
         }
+      }
+      if (shouldTryExtend && now - lastAutoExtendAt > 30000) {
+        lastAutoExtendAt = now;
+        cart.extendHoldsIfNeeded();
       }
       if (needsFullRender) {
         renderCartState(cart.getState());
@@ -1492,6 +1505,21 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
     cart.reconcileWithApi();
     renderCartState(cart.getState());
     startCheckoutHoldTicker();
+    if (unsubscribeCheckoutStream) unsubscribeCheckoutStream();
+    unsubscribeCheckoutStream = subscribeStockStream('/storefront/stock-stream', (ev) => {
+      if (!Array.isArray(ev?.variants)) return;
+      const res = cart.applyRealtimeStockUpdate(ev.variants);
+      if (res?.lostBacking) {
+        const errorBanner = modal.querySelector('#checkout-error-banner');
+        if (errorBanner) {
+          errorBanner.textContent = 'Stock just ran out for an item in your bag while you were checking out. Please review your order summary.';
+          errorBanner.style.display = 'block';
+        }
+        renderCartState(cart.getState());
+      } else if (res?.changed) {
+        renderCartState(cart.getState());
+      }
+    });
     updatePendingActions();
     capabilities.refresh().then(() => {
       if (!capabilities.getState().checkoutEnabled) return;
@@ -1501,6 +1529,10 @@ export function createCheckoutView(onClose, { onNavigate } = {}) {
 
   function close() {
     stopCheckoutHoldTicker();
+    if (unsubscribeCheckoutStream) {
+      unsubscribeCheckoutStream();
+      unsubscribeCheckoutStream = null;
+    }
     overlay.close();
   }
 

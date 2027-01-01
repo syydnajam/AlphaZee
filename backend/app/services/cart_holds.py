@@ -80,7 +80,7 @@ def _get_cart_hold_ttl_minutes(db: Session) -> int:
     return max(5, min(30, int(ttl)))
 
 
-def _serialize_hold(hold: CartHold) -> dict:
+def _serialize_hold(hold: CartHold, *, backed: bool = True) -> dict:
     return {
         "id": str(hold.id),
         "variant_id": hold.variant_id,
@@ -88,11 +88,12 @@ def _serialize_hold(hold: CartHold) -> dict:
         "quantity": hold.quantity,
         "expires_at": hold.expires_at,
         "extended_once": hold.extended_once,
+        "backed": backed,
     }
 
 
 def get_session_cart_holds(db: Session, session_hash: str) -> list[dict]:
-    """Return active non-expired cart holds for the given session_hash."""
+    """Return active non-expired cart holds for the given session_hash, annotated with physical backing."""
     now = _utcnow()
     rows = db.scalars(
         select(CartHold)
@@ -102,7 +103,44 @@ def get_session_cart_holds(db: Session, session_hash: str) -> list[dict]:
         )
         .order_by(CartHold.created_at.asc(), CartHold.variant_id.asc())
     ).all()
-    return [_serialize_hold(row) for row in rows]
+    if not rows:
+        return []
+    sv_ids = list({r.supplier_variant_id for r in rows})
+    balances = {
+        b.supplier_variant_id: b
+        for b in db.scalars(
+            select(InventoryBalance).where(InventoryBalance.supplier_variant_id.in_(sv_ids))
+        ).all()
+    }
+    order_held_map = {
+        sv_id: int(qty or 0)
+        for sv_id, qty in db.execute(
+            select(StockReservation.supplier_variant_id, func.coalesce(func.sum(StockReservation.quantity), 0))
+            .where(StockReservation.supplier_variant_id.in_(sv_ids), holding_predicate())
+            .group_by(StockReservation.supplier_variant_id)
+        ).all()
+    }
+    cart_held_map = {
+        sv_id: int(qty or 0)
+        for sv_id, qty in db.execute(
+            select(CartHold.supplier_variant_id, func.coalesce(func.sum(CartHold.quantity), 0))
+            .where(CartHold.supplier_variant_id.in_(sv_ids), CartHold.expires_at > now)
+            .group_by(CartHold.supplier_variant_id)
+        ).all()
+    }
+    out = []
+    for row in rows:
+        bal = balances.get(row.supplier_variant_id)
+        physical = bal.on_hand if bal is not None else 0
+        total_held = order_held_map.get(row.supplier_variant_id, 0) + cart_held_map.get(row.supplier_variant_id, 0)
+        backed = bool(
+            bal is not None
+            and not bal.ownership_review_required
+            and not has_open_shortage(db, row.supplier_variant_id)
+            and physical >= total_held
+        )
+        out.append(_serialize_hold(row, backed=backed))
+    return out
 
 
 def upsert_cart_hold(

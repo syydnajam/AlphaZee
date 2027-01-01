@@ -12,6 +12,7 @@ from app.models.inventory import SupplierVariant
 from app.schemas.owner_catalog import ProductCreate, ProductUpdate, VersionCommand, CollectionCreate, CollectionUpdate, CollectionReorder
 from app.services import owner_catalog as service
 from app.services import cache
+from app.services.stock_events import publish_stock_update
 
 router = APIRouter(prefix='/admin', tags=['Owner catalog'], dependencies=[Depends(require_owner_session)])
 
@@ -87,7 +88,11 @@ def create_product(
     db: Session = Depends(get_db),
     principal: OwnerPrincipal = Depends(require_owner_session),
 ):
-    return persist(db, lambda: service.create_product(db, payload, actor_user_id=principal.owner.user_id), service.product_response)
+    res = persist(db, lambda: service.create_product(db, payload, actor_user_id=principal.owner.user_id), service.product_response)
+    vids = [v['id'] for v in (res.get('variants') or []) if v.get('id') is not None]
+    if vids:
+        publish_stock_update(vids, db)
+    return res
 
 
 @router.get('/products/{product_id}')
@@ -104,13 +109,21 @@ def update_product(
     db: Session = Depends(get_db),
     principal: OwnerPrincipal = Depends(require_owner_session),
 ):
-    return persist(db, lambda: service.edit_product(db, product_id, payload, actor_user_id=principal.owner.user_id), service.product_response)
+    res = persist(db, lambda: service.edit_product(db, product_id, payload, actor_user_id=principal.owner.user_id), service.product_response)
+    vids = [v['id'] for v in (res.get('variants') or []) if v.get('id') is not None]
+    if vids:
+        publish_stock_update(vids, db)
+    return res
 
 
 @router.post('/products/{product_id}/{action}')
 def product_transition(product_id: str, action: Literal['publish', 'unpublish', 'archive', 'restore'],
                        payload: VersionCommand, db: Session = Depends(get_db)):
-    return persist(db, lambda: service.transition(db, product_id, payload, action), service.product_response)
+    res = persist(db, lambda: service.transition(db, product_id, payload, action), service.product_response)
+    vids = [v['id'] for v in (res.get('variants') or []) if v.get('id') is not None]
+    if vids:
+        publish_stock_update(vids, db)
+    return res
 
 
 @router.delete('/products/{product_id}', status_code=200)
@@ -159,7 +172,23 @@ def reorder_collections(payload: CollectionReorder, db: Session = Depends(get_db
 
 @router.post('/collections/{collection_id}')
 def update_collection(collection_id: str, payload: CollectionUpdate, db: Session = Depends(get_db)):
-    return persist(db, lambda: service.edit_collection(db, collection_id, payload), service.collection_response)
+    res = persist(db, lambda: service.edit_collection(db, collection_id, payload), service.collection_response)
+    from app.models.catalog import ProductCollection
+    col_vids = list(db.scalars(
+        select(Variant.id)
+        .join(Product, Product.id == Variant.product_id)
+        .where(
+            or_(
+                Product.collection_id == collection_id,
+                Product.id.in_(
+                    select(ProductCollection.product_id).where(ProductCollection.collection_id == collection_id)
+                ),
+            )
+        )
+    ).all())
+    if col_vids:
+        publish_stock_update(col_vids, db)
+    return res
 
 
 @router.delete('/collections/{collection_id}', status_code=200)

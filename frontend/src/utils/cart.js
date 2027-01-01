@@ -427,6 +427,48 @@ class CartStore {
   }
 
   /**
+   * Apply real-time SSE public stock updates to items currently in the cart.
+   * Preserves items backed by this shopper's own unexpired cart hold unless physical backing is lost.
+   */
+  applyRealtimeStockUpdate(variants) {
+    if (!Array.isArray(variants) || variants.length === 0 || this.items.length === 0) {
+      return { changed: false, lostBacking: false };
+    }
+    const now = Date.now();
+    let changed = false;
+    let lostBacking = false;
+    for (const ev of variants) {
+      if (!ev || ev.variant_id == null) continue;
+      const item = this.items.find(i => String(i.variant_id) === String(ev.variant_id));
+      if (!item) continue;
+      const hasOwnHold = Boolean(
+        item.hold_expires_at &&
+        !item.hold_expired &&
+        Date.parse(item.hold_expires_at) > now
+      );
+      let nextAvail = item.is_available !== false;
+      if (ev.hold_backed === false) {
+        nextAvail = false;
+        if (item.is_available !== false) lostBacking = true;
+      } else if (hasOwnHold) {
+        nextAvail = true;
+      } else {
+        nextAvail = ev.availability === 'available' && ev.stock_status !== 'out_of_stock';
+      }
+      const nextAvailLabel = nextAvail ? 'available' : (ev.availability && ev.availability !== 'available' ? ev.availability : 'unavailable');
+      if (item.is_available !== nextAvail || item.availability !== nextAvailLabel) {
+        item.is_available = nextAvail;
+        item.availability = nextAvailLabel;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.save();
+    }
+    return { changed, lostBacking };
+  }
+
+  /**
    * Reconcile prices and availability against live API data.
    * Only called on cart drawer open or explicit check — never on every quantity click.
    */
@@ -507,6 +549,7 @@ class CartStore {
                 const holdMatch = holdsByVariant.get(String(item.variant_id));
                 const hasActiveHold = Boolean(
                   holdMatch &&
+                  holdMatch.backed !== false &&
                   typeof holdMatch.expires_at === 'string' &&
                   Date.parse(holdMatch.expires_at) > Date.now() &&
                   Number(holdMatch.quantity || 0) >= Number(item.quantity || 1)

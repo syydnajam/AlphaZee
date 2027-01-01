@@ -9,11 +9,19 @@
 }
 
 (alphazee_common) {
-	encode zstd gzip
+	@compressible not path /api/v1/*/stock-stream
+	encode @compressible zstd gzip
 	@dotfiles path /.env* /.git*
 	respond @dotfiles 404
 	@release path /release.json
 	header @release Cache-Control "no-store"
+
+	handle /api/v1/*/stock-stream {
+		reverse_proxy {$ALPHAZEE_API_UPSTREAM:api:8000} {
+			flush_interval -1
+			header_up X-AlphaZee-Client-IP {http.request.remote.host}
+		}
+	}
 
 	handle /api/* {
 		reverse_proxy {$ALPHAZEE_API_UPSTREAM:api:8000} {

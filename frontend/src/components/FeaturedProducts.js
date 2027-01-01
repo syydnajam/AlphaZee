@@ -1,4 +1,4 @@
-import { fetchProducts, fetchCollections, fetchPublicStoreSettings } from '../utils/api.js';
+import { fetchProducts, fetchProductById, fetchCollections, fetchPublicStoreSettings, subscribeStockStream } from '../utils/api.js';
 import { formatDisplayPrice, extractPriceMinor } from '../utils/money.js';
 import { escapeHtml, sanitizeMediaUrl } from '../utils/dom.js';
 import { mountCardHoverMedia } from '../utils/productMedia.js';
@@ -395,6 +395,62 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
     }
   }
 
+  function patchCardAvailabilityDom(prod) {
+    const card = grid.querySelector(`#product-${prod.id}`);
+    if (!card) return;
+    const priceRow = card.querySelector('.product-card-price-row');
+    if (!priceRow) return;
+    const existing = priceRow.querySelector('.badge');
+    if (prod.availability === 'unavailable') {
+      if (!existing) {
+        const badge = document.createElement('span');
+        badge.className = 'badge badge-neutral';
+        badge.textContent = 'Currently unavailable';
+        priceRow.appendChild(badge);
+      }
+    } else if (existing) {
+      existing.remove();
+    }
+  }
+
+  const unsubscribeGridStream = subscribeStockStream('/storefront/stock-stream', (ev) => {
+    if (!Array.isArray(ev?.variants) || products.length === 0) return;
+    const touchedProductIds = new Set();
+    for (const u of ev.variants) {
+      const prod = products.find(p => p.id === u.product_id);
+      if (!prod) continue;
+      if (u.availability === 'available' && prod.availability === 'unavailable') {
+        prod.availability = 'available';
+        patchCardAvailabilityDom(prod);
+      } else if (u.availability !== 'available') {
+        touchedProductIds.add(prod.id);
+      }
+    }
+    for (const pid of touchedProductIds) {
+      fetchProductById(pid)
+        .then(fresh => {
+          const prod = products.find(p => p.id === pid);
+          if (!prod || !fresh) return;
+          const anyAvail = Array.isArray(fresh.variants)
+            ? fresh.variants.some(v => v.availability === 'available' && v.stock_status !== 'out_of_stock')
+            : fresh.availability === 'available';
+          const next = anyAvail ? 'available' : 'unavailable';
+          if (prod.availability !== next) {
+            prod.availability = next;
+            patchCardAvailabilityDom(prod);
+          }
+        })
+        .catch(() => {
+          // Product unpublished/404 -> mark unavailable
+          const prod = products.find(p => p.id === pid);
+          if (prod && prod.availability !== 'unavailable') {
+            prod.availability = 'unavailable';
+            patchCardAvailabilityDom(prod);
+          }
+        });
+    }
+  });
+
   // Initial load
   loadCollections();
   loadProducts({ reset: true });
@@ -411,6 +467,7 @@ export function createFeaturedProducts(onOpenProductModal, { preview = false, pa
       loadProducts({ reset: true });
     },
     destroy: () => {
+      unsubscribeGridStream?.();
       rail?.destroy();
     }
   };

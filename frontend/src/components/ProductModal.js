@@ -1,7 +1,7 @@
 import { createOverlay } from '../utils/overlay.js';
 import { cart } from '../utils/cart.js';
 import { capabilities } from '../utils/capabilities.js';
-import { fetchProductBySlug, fetchProductById } from '../utils/api.js';
+import { fetchProductBySlug, fetchProductById, subscribeStockStream } from '../utils/api.js';
 import { formatVariantStockStatus } from '../utils/stockStatus.js';
 import { mountProductGallery } from './ProductGallery.js';
 import { variantImage } from '../utils/productMedia.js';
@@ -27,6 +27,41 @@ export function createProductModal(onAddedToCart) {
   let errorMessage = null;
   let activeModalRequestId = 0;
   let gallery = null;
+  let unsubscribeModalStream = null;
+
+  function bindModalStockStream(prod) {
+    if (unsubscribeModalStream) {
+      unsubscribeModalStream();
+      unsubscribeModalStream = null;
+    }
+    if (!prod?.id) return;
+    unsubscribeModalStream = subscribeStockStream(
+      `/storefront/stock-stream?product_id=${encodeURIComponent(prod.id)}`,
+      (ev) => {
+        if (!currentProduct || !Array.isArray(ev?.variants)) return;
+        let changed = false;
+        for (const u of ev.variants) {
+          const target = (currentProduct.variants || []).find(v => String(v.id) === String(u.variant_id));
+          if (!target) continue;
+          if (u.availability !== undefined && target.availability !== u.availability) {
+            target.availability = u.availability;
+            changed = true;
+          }
+          if (u.stock_status !== undefined && target.stock_status !== u.stock_status) {
+            target.stock_status = u.stock_status;
+            changed = true;
+          }
+          if (u.cart_held_any !== undefined && target.cart_held_any !== u.cart_held_any) {
+            target.cart_held_any = u.cart_held_any;
+            changed = true;
+          }
+        }
+        if (changed && !modalContainer.hidden) {
+          render();
+        }
+      }
+    );
+  }
 
   modalContainer.innerHTML = `
     <div class="drawer-backdrop" style="z-index: 1;"></div>
@@ -292,6 +327,7 @@ export function createProductModal(onAddedToCart) {
         if (thisReqId !== activeModalRequestId) return; // Stale request discarded
         currentProduct = fetched;
         isLoading = false;
+        bindModalStockStream(currentProduct);
         render();
       } catch (err) {
         if (thisReqId !== activeModalRequestId) return;
@@ -302,15 +338,20 @@ export function createProductModal(onAddedToCart) {
     } else if (typeof productOrSlug === 'object') {
       currentProduct = productOrSlug;
       isLoading = false;
+      bindModalStockStream(currentProduct);
       render();
     }
   }
 
   function close() {
+    if (unsubscribeModalStream) {
+      unsubscribeModalStream();
+      unsubscribeModalStream = null;
+    }
     overlay.close();
   }
 
-  const overlay = createOverlay({ element: modalContainer, onClose: () => { activeModalRequestId++; gallery?.destroy(); gallery = null; } });
+  const overlay = createOverlay({ element: modalContainer, onClose: () => { activeModalRequestId++; if (unsubscribeModalStream) { unsubscribeModalStream(); unsubscribeModalStream = null; } gallery?.destroy(); gallery = null; } });
 
   modalContainer.querySelector('.drawer-backdrop').addEventListener('click', close);
   modalContainer.querySelector('#modal-close-btn').addEventListener('click', close);

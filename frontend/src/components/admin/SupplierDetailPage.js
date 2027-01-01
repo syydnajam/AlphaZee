@@ -21,6 +21,7 @@ import {
 } from '../../utils/api.js';
 import { mountStockHolds } from './StockHolds.js';
 import { createSupplierFinanceView } from './SupplierFinance.js';
+import { openStockStream } from '../../utils/stockStream.js';
 
 const VALID_TABS = new Set(['products', 'profile', 'access', 'shortages', 'finance']);
 
@@ -1373,10 +1374,65 @@ export function renderSupplierDetailPage(container, handle, context = {}) {
 
   loadInitial();
 
+  const supplierStockStream = openStockStream('/api/v1/admin/stock-stream', (evt) => {
+    if (!active() || !Array.isArray(evt?.variants)) return;
+    let anyProductPatched = false;
+    for (const u of evt.variants) {
+      if (!u || u.variant_id == null) continue;
+      for (const p of productsData) {
+        const v = (p.variants || []).find(item => String(item.id) === String(u.variant_id));
+        if (!v) continue;
+        anyProductPatched = true;
+        if (typeof u.physical === 'number') v.stock_on_hand = u.physical;
+        if (typeof u.held === 'number') v.held_reservations = u.held;
+        if (typeof u.available === 'number') v.available_to_sell = u.available;
+        if (typeof u.version === 'number') v.inventory_version = u.version;
+
+        const row = container.querySelector(`.sup-variant-row[data-variant-id="${v.id}"]`);
+        if (row) {
+          const cells = row.querySelectorAll('td');
+          if (cells[4]) {
+            const avail = v.available_to_sell ?? 0;
+            cells[4].innerHTML = `<strong>${v.stock_on_hand ?? 0}</strong> / ${v.held_reservations ?? 0} / <span class="${avail <= 5 ? 'sup-stock-low' : 'sup-stock-ok'}">${avail}</span>`;
+          }
+          const stepper = row.querySelector('.sup-stock-stepper');
+          if (stepper && v.inventory_version != null) {
+            stepper.dataset.version = String(v.inventory_version);
+          }
+          const holdsBtn = row.querySelector('.btn-toggle-holds');
+          if (holdsBtn) {
+            holdsBtn.textContent = `Holds (${v.held_reservations ?? 0})`;
+          }
+        }
+
+        const card = container.querySelector(`.sup-detail-product-card[data-product-id="${p.id}"]`);
+        if (card) {
+          const totalPhysical = (p.variants || []).reduce((sum, x) => sum + (x.stock_on_hand ?? 0), 0);
+          const totalAvail = (p.variants || []).reduce((sum, x) => sum + (x.available_to_sell ?? 0), 0);
+          const metaSpans = card.querySelectorAll('.sup-detail-product-meta span');
+          const stockSpan = metaSpans[metaSpans.length - 1];
+          if (stockSpan) {
+            stockSpan.innerHTML = `&bull; ${totalPhysical} physical / ${totalAvail} available`;
+          }
+        }
+      }
+    }
+    if (anyProductPatched && supplier && productsData.length > 0) {
+      const totalAllPhysical = productsData.reduce(
+        (acc, p) => acc + (p.variants || []).reduce((s, x) => s + (x.stock_on_hand ?? 0), 0),
+        0
+      );
+      supplier.total_stock_count = totalAllPhysical;
+      const kpiVals = container.querySelectorAll('.sup-kpi-card .sup-kpi-value');
+      if (kpiVals[1]) kpiVals[1].textContent = String(totalAllPhysical);
+    }
+  });
+
   return {
     destroy() {
       destroyed = true;
       setDirty(false);
+      supplierStockStream?.close();
       cleanupMounts();
     },
   };

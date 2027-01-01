@@ -1,7 +1,7 @@
 import { createOverlay } from '../utils/overlay.js';
 import { cart } from '../utils/cart.js';
 import { capabilities, CHECKOUT_UNAVAILABLE } from '../utils/capabilities.js';
-import { getPendingCheckoutAttempt } from '../utils/api.js';
+import { getPendingCheckoutAttempt, subscribeStockStream } from '../utils/api.js';
 import { storeConfig } from '../data/store-config.js';
 import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings } from '../utils/storeLogistics.js';
 import { formatPkr } from '../utils/money.js';
@@ -11,6 +11,7 @@ import { formatHoldCountdown } from '../utils/stockStatus.js';
 export function createCartDrawer(onCheckout, onExplore) {
   let cachedSettings = getCachedStoreSettings();
   let holdTicker = null;
+  let unsubscribeCartStream = null;
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
   backdrop.id = 'cart-drawer-backdrop';
@@ -284,12 +285,22 @@ export function createCartDrawer(onCheckout, onExplore) {
     }
     overlay.open();
     startHoldTicker();
+    if (unsubscribeCartStream) unsubscribeCartStream();
+    unsubscribeCartStream = subscribeStockStream('/storefront/stock-stream', (ev) => {
+      if (Array.isArray(ev?.variants)) {
+        cart.applyRealtimeStockUpdate(ev.variants);
+      }
+    });
     // Reconcile with API in background when drawer is opened
     cart.reconcileWithApi();
   }
 
   function close() {
     stopHoldTicker();
+    if (unsubscribeCartStream) {
+      unsubscribeCartStream();
+      unsubscribeCartStream = null;
+    }
     overlay.close();
   }
 
