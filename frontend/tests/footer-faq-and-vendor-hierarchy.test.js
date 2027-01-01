@@ -96,3 +96,31 @@ test('VendorStockMatrix navigates Product -> Color -> Size -> Detail Card and pr
   matrix.querySelector('[data-crumb="root"]').click();
   assert.ok(matrix.textContent.includes('1 unsaved'));
 });
+
+test('ReassuranceFooter renders published legal policies as clickable modal buttons', async () => {
+  installDom();
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json' },
+    json: async () => ({
+      privacy_policy: 'We respect your privacy.',
+      terms_policy: 'Standard terms apply.',
+      return_policy: '7-day easy returns.',
+    }),
+  });
+
+  const footer = createReassuranceAndFooter();
+  await tick();
+
+  const btns = footer.querySelectorAll('.footer-policy-btn');
+  assert.equal(btns.length, 3);
+  assert.ok(!footer.querySelector('.footer-bottom-links').textContent.includes('not yet available'));
+
+  btns[2].click();
+  const dialog = document.querySelector('[role="dialog"][aria-label="Return Policy"]');
+  assert.ok(dialog, 'Return Policy modal should open');
+  assert.ok(dialog.textContent.includes('7-day easy returns.'));
+  dialog.querySelector('#policy-modal-close').click();
+});
+

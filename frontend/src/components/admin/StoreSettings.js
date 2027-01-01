@@ -384,10 +384,15 @@ export function createStoreSettingsComponent() {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #F4F4F5;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                   Store Announcement Banner
                 </h3>
-                <label style="display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--admin-text-secondary); cursor: pointer;">
-                  <input type="checkbox" id="input-announcement-enabled" ${s.announcement_banner_enabled ? 'checked' : ''} style="cursor: pointer; width: 15px; height: 15px;">
-                  <span>Active on storefront</span>
-                </label>
+                <div class="set-action-group" style="gap: 12px;">
+                  <label style="display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--admin-text-secondary); cursor: pointer;">
+                    <input type="checkbox" id="input-announcement-enabled" ${s.announcement_banner_enabled ? 'checked' : ''} style="cursor: pointer; width: 15px; height: 15px;">
+                    <span>Active on storefront</span>
+                  </label>
+                  <button type="button" id="btn-save-announcement" class="set-action-btn is-save" data-tooltip="Save store announcement banner" aria-label="Save store announcement banner" title="Save announcement banner">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                  </button>
+                </div>
               </div>
 
               <div style="display: flex; flex-direction: column; gap: 12px;">
@@ -1630,6 +1635,36 @@ export function createStoreSettingsComponent() {
           render();
         } catch (err) {
           showAlert(err.message || 'Failed to update store settings', 'error');
+        }
+      });
+    }
+
+    // Save Store Announcement Banner Button
+    const btnSaveAnnouncement = container.querySelector('#btn-save-announcement');
+    if (btnSaveAnnouncement) {
+      btnSaveAnnouncement.addEventListener('click', async (e) => {
+        e.preventDefault();
+        try {
+          const enabled = Boolean(container.querySelector('#input-announcement-enabled')?.checked);
+          const text = (container.querySelector('#input-announcement-text')?.value || '').trim();
+          const link = (container.querySelector('#input-announcement-link')?.value || '').trim() || null;
+          if (enabled && !text) {
+            showAlert('Enter announcement text before enabling the banner on the storefront.', 'error');
+            return;
+          }
+          const payload = {
+            announcement_banner_enabled: enabled,
+            announcement_banner_text: text,
+            announcement_banner_link: link,
+            expected_version: currentSettings.version,
+            change_reason: 'Update store announcement banner',
+          };
+          const res = await updateAdminStoreSettings(payload);
+          currentSettings = res;
+          showAlert(`Announcement banner saved (revision v${res.version})`);
+          render();
+        } catch (err) {
+          showAlert(err.message || 'Failed to save announcement banner', 'error');
         }
       });
     }

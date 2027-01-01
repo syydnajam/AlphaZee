@@ -1,7 +1,49 @@
 import { storeConfig } from '../data/store-config.js';
 import { createBrandLogo } from './BrandLogo.js';
+import { createOverlay } from '../utils/overlay.js';
 import { fetchPublicStoreSettings } from '../utils/api.js';
 import { observeAndAnimateCards } from '../utils/catalogMotion.js';
+
+function openPolicyModal(title, content) {
+  if (typeof document === 'undefined') return;
+  const modal = document.createElement('div');
+  modal.className = 'modal-container';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', title);
+
+  const paragraphs = String(content || '')
+    .split(/\n{2,}/)
+    .map(p => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+
+  modal.innerHTML = `
+    <div class="drawer-backdrop" style="z-index: 1;"></div>
+    <div class="modal-content policy-modal-content" style="z-index: 2;">
+      <button type="button" class="modal-close-btn" id="policy-modal-close" aria-label="Close policy">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+      <div class="policy-modal-header">
+        <h2 class="policy-modal-title">${escapeHtml(title)}</h2>
+      </div>
+      <div class="policy-modal-body">${paragraphs}</div>
+    </div>
+  `;
+
+  document.body.appendChild(modal);
+  const overlay = createOverlay({
+    element: modal,
+    onClose: () => {
+      modal.remove();
+    },
+  });
+  modal.querySelector('.drawer-backdrop')?.addEventListener('click', () => overlay.close());
+  modal.querySelector('#policy-modal-close')?.addEventListener('click', () => overlay.close());
+  overlay.open();
+}
 
 function formatWhatsAppDigits(rawPhone) {
   const digits = String(rawPhone || '').replace(/[^0-9]/g, '');
@@ -317,6 +359,28 @@ export function createReassuranceAndFooter() {
           ${buttonsHtml}
         </div>
       `;
+    }
+
+    // 3. Dynamic Published Legal Policies
+    const legalLinksHost = wrapper.querySelector('.footer-bottom-links');
+    if (legalLinksHost) {
+      const policies = [
+        { label: 'Privacy Policy', content: settings.privacy_policy },
+        { label: 'Terms of Service', content: settings.terms_policy },
+        { label: 'Return Policy', content: settings.return_policy },
+        ...(settings.delivery_policy ? [{ label: 'Delivery Policy', content: settings.delivery_policy }] : []),
+      ];
+      legalLinksHost.innerHTML = policies.map((pol, idx) => (
+        pol.content
+          ? `<button type="button" class="footer-link footer-policy-btn" data-policy-idx="${idx}">${escapeHtml(pol.label)}</button>`
+          : `<span class="footer-link" aria-disabled="true">${escapeHtml(pol.label)} (not yet available)</span>`
+      )).join('');
+      legalLinksHost.querySelectorAll('.footer-policy-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pol = policies[Number(btn.dataset.policyIdx)];
+          if (pol?.content) openPolicyModal(pol.label, pol.content);
+        });
+      });
     }
   }).catch(() => {});
 

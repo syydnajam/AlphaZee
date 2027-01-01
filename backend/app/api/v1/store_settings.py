@@ -30,7 +30,7 @@ def get_public_settings(request: Request, response: Response, db: Session = Depe
     payload, version = service.get_public_store_settings_with_version(db)
     etag = f'"settings-v{version}"'
     headers = {
-        'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+        'Cache-Control': 'no-cache',
         'ETag': etag,
     }
     if etag_matches(request.headers.get('if-none-match'), etag):

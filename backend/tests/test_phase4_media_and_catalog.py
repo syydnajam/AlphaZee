@@ -82,7 +82,7 @@ def test_store_settings_etag_and_304_and_catalog_single_page_skips_count(
     res1 = client.get("/api/v1/store/settings")
     assert res1.status_code == 200
     etag1 = res1.headers["etag"]
-    assert "max-age=30" in res1.headers["cache-control"]
+    assert "no-cache" in res1.headers["cache-control"]
 
     res304 = client.get("/api/v1/store/settings", headers={"If-None-Match": etag1})
     assert res304.status_code == 304
