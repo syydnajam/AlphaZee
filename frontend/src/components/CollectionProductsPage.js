@@ -161,8 +161,8 @@ export function createCollectionProductsPage({ onOpenProductModal, onNavigate })
       const wrapper = container.querySelector(`#col-product-${product.id} .product-card-img-wrapper`);
       mountCardHoverMedia(wrapper, product, {
         baseClass: 'product-card-img',
-        width: 320,
-        height: 426,
+        width: 600,
+        height: 800,
         fallbackAlt: 'Product',
       });
     });

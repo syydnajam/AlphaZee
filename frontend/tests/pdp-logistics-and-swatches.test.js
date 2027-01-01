@@ -60,8 +60,8 @@ describe('PDP Logistics & Swatch Helpers', () => {
     assert.match(storefrontCss, /\.storefront \.product-card:hover \.product-card-img-secondary\s*\{[^}]*opacity:\s*1\s*!important;\s*transform:\s*scale\(var\(--card-hover-zoom,\s*1\)\)\s*!important;/s);
     assert.match(storefrontCss, /\.storefront \.product-card:hover \.product-card-img-primary:not\(\.has-secondary\)\s*\{[^}]*scale\(calc\(var\(--card-zoom,\s*1\)\s*\*\s*1\.04\)\)/s);
 
-    assert.match(pdpCss, /\.product-related-card:hover \.product-related-img-hover\s*\{[^}]*opacity:\s*1;\s*transform:\s*none;/s);
-    assert.match(pdpCss, /\.product-related-card:hover \.product-related-img-primary:not\(\.has-hover\)\s*\{[^}]*scale\(1\.04\)/s);
+    assert.match(pdpCss, /\.product-related-card:hover \.product-related-img-secondary\s*\{[^}]*opacity:\s*1;\s*transform:\s*scale\(var\(--card-hover-zoom,\s*1\)\);/s);
+    assert.match(pdpCss, /\.product-related-card:hover \.product-related-img-primary:not\(\.has-hover\):not\(\.has-secondary\)\s*\{[^}]*scale\(calc\(var\(--card-zoom,\s*1\)\s*\*\s*1\.04\)\)/s);
     assert.match(pdpCss, /\.media-loaded\.product-card-img[\s\S]*animation:\s*none;/s);
 
     assert.match(storefrontCss, /\.storefront \.collection-card:hover \.collection-img-secondary\s*\{[^}]*opacity:\s*1\s*!important;\s*transform:\s*scale\(var\(--card-hover-zoom,\s*1\)\)\s*!important;/s);

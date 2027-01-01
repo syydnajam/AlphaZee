@@ -41,7 +41,7 @@ export function openFramingStudio({
     if (isWidescreen) return '16:9 BANNER';
     if (cardRatioMode === '1:1') return '1:1 SQUARE CARD';
     if (cardRatioMode === '4:5') return '4:5 COLLECTION CARD';
-    return '3:4 PORTRAIT CARD';
+    return '3:4 CARD — IDENTICAL ON PC & MOBILE';
   };
 
   const getRatioCss = () => {
@@ -71,7 +71,8 @@ export function openFramingStudio({
     if (windowAbortController) {
       windowAbortController.abort();
     }
-    windowAbortController = new AbortController();
+    const WindowAbort = (typeof window !== 'undefined' && window.AbortController) || AbortController;
+    windowAbortController = new WindowAbort();
 
     overlay.innerHTML = `
       <style>
@@ -307,35 +308,41 @@ export function openFramingStudio({
 
   function renderSimulationContent() {
     if (!isWidescreen) {
-      // Dynamic Card Simulation (3:4 Product Card, 4:5 Collection Card, or 1:1 Square)
+      // Dynamic Card Simulation: Side-by-Side Desktop & Mobile 2-Column Preview
       const ratioCss = getRatioCss();
-      const cardLabel = cardRatioMode === '4:5' ? 'Collection Grid Card (4:5)' : cardRatioMode === '1:1' ? 'Square Accessory Card (1:1)' : 'Product Card (3:4 Portrait)';
-      return `
-        <div style="display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%;">
-          <div style="display: flex; align-items: center; justify-content: space-between; width: 240px; font-size: 0.6875rem; color: #9AA39E;">
-            <span>${cardLabel}</span>
-            <span style="color: #10B981;">Storefront Preview</span>
+      const cardLabel = cardRatioMode === '4:5' ? 'Card (4:5)' : cardRatioMode === '1:1' ? 'Card (1:1)' : 'Card (3:4 Locked)';
+      const renderSimCard = (widthPx, deviceLabel, titleSize, padCss) => `
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 8px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; width: ${widthPx}px; font-size: 0.6875rem; color: #9AA39E;">
+            <span>${deviceLabel}</span>
+            <span style="color: #10B981;">${cardLabel}</span>
           </div>
-          <div style="width: 240px; border-radius: 10px; overflow: hidden; background: #141A17; border: 1px solid #23322B; box-shadow: 0 12px 28px rgba(0,0,0,0.5);">
+          <div style="width: ${widthPx}px; border-radius: 10px; overflow: hidden; background: #141A17; border: 1px solid #23322B; box-shadow: 0 12px 28px rgba(0,0,0,0.5);">
             <div style="position: relative; width: 100%; aspect-ratio: ${ratioCss}; overflow: hidden; background: #000;">
               ${isVideo ? `
                 <video src="${esc(mediaUrl)}" class="sim-media-target" muted playsinline autoplay loop style="
                   width: 100%; height: 100%; object-fit: cover;
-                  object-position: ${focalX}% ${focalY}%; transform: scale(${zoom});
+                  object-position: ${focalX}% ${focalY}%; transform: scale(${zoom}); transform-origin: ${focalX}% ${focalY}%;
                 "></video>
               ` : `
                 <img src="${esc(mediaUrl)}" class="sim-media-target" alt="Card Preview" style="
                   width: 100%; height: 100%; object-fit: cover;
-                  object-position: ${focalX}% ${focalY}%; transform: scale(${zoom});
+                  object-position: ${focalX}% ${focalY}%; transform: scale(${zoom}); transform-origin: ${focalX}% ${focalY}%;
                 ">
               `}
             </div>
-            <div style="padding: 12px 14px;">
-              <span style="font-size: 0.65rem; color: #10B981; font-weight: 600; text-transform: uppercase;">${esc(cardData?.badge || 'THE COLLECTION')}</span>
-              <h4 style="margin: 4px 0 2px 0; font-size: 0.875rem; color: #FFF; font-weight: 500;">${esc(cardData?.title || 'Silk Tunic')}</h4>
-              ${cardData?.priceFormatted !== '' ? `<p style="margin: 0; font-size: 0.75rem; color: #9AA39E;">${esc(cardData?.priceFormatted || 'PKR 4,200')}</p>` : ''}
+            <div style="padding: ${padCss};">
+              <span style="font-size: 0.62rem; color: #10B981; font-weight: 600; text-transform: uppercase;">${esc(cardData?.badge || 'THE COLLECTION')}</span>
+              <h4 style="margin: 3px 0 2px 0; font-size: ${titleSize}; color: #FFF; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${esc(cardData?.title || 'Silk Tunic')}</h4>
+              ${cardData?.priceFormatted !== '' ? `<p style="margin: 0; font-size: 0.72rem; color: #9AA39E;">${esc(cardData?.priceFormatted || 'PKR 4,200')}</p>` : ''}
             </div>
           </div>
+        </div>
+      `;
+      return `
+        <div style="display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 20px; width: 100%;">
+          ${renderSimCard(220, 'Desktop Grid', '0.875rem', '12px 14px')}
+          ${renderSimCard(148, 'Mobile (2-Col)', '0.78rem', '9px 10px')}
         </div>
       `;
     }
@@ -550,6 +557,7 @@ export function openFramingStudio({
       overlay.querySelectorAll('.sim-media-target').forEach(sim => {
         sim.style.objectPosition = `${focalX}% ${focalY}%`;
         sim.style.transform = `scale(${zoom})`;
+        sim.style.transformOrigin = `${focalX}% ${focalY}%`;
       });
     }
 

@@ -29,21 +29,30 @@ export function resolveDistinctHoverUrl(item) {
   return rawHover;
 }
 
+function buildCardSrcset(url) {
+  if (!url || typeof url !== 'string' || !url.includes('/api/v1/media/')) return undefined;
+  return `${toVariantUrl(url, 'card')} 800w, ${toVariantUrl(url, 'stage')} 1600w`;
+}
+
 /**
  * Mount primary and optional secondary hover card media onto a card media wrapper.
  */
 export function mountCardHoverMedia(wrapper, item, {
   baseClass = 'product-card-img',
-  width = 320,
-  height = 426,
+  width = 600,
+  height = 800,
+  sizes = '(max-width: 639px) 50vw, (max-width: 1023px) 34vw, 25vw',
   fallbackAlt = 'Product',
 } = {}) {
   if (!wrapper || wrapper.querySelector(`.${baseClass}`)) return;
   const hoverUrl = resolveDistinctHoverUrl(item);
   const title = item.name || item.title || fallbackAlt;
+  const primarySrcset = buildCardSrcset(item.image_url);
 
   const primaryImg = createSafeImageElement({
     src: toVariantUrl(item.image_url, 'card'),
+    srcset: primarySrcset,
+    sizes: primarySrcset ? sizes : undefined,
     fallback: '/images/storefront-empty.svg',
     alt: item.image_alt || title,
     className: `${baseClass} ${baseClass}-primary${hoverUrl ? ' has-secondary' : ''}`,
@@ -56,8 +65,11 @@ export function mountCardHoverMedia(wrapper, item, {
   wrapper.appendChild(primaryImg);
 
   if (hoverUrl) {
+    const secondarySrcset = buildCardSrcset(hoverUrl);
     const secondaryImg = createSafeImageElement({
       src: toVariantUrl(hoverUrl, 'card'),
+      srcset: secondarySrcset,
+      sizes: secondarySrcset ? sizes : undefined,
       alt: `${title} alternate view`,
       className: `${baseClass} ${baseClass}-secondary`,
       loading: 'lazy',

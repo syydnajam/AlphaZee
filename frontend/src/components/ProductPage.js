@@ -5,7 +5,7 @@ import { capabilities } from '../utils/capabilities.js';
 import { extractPriceMinor, formatDisplayPrice } from '../utils/money.js';
 import { escapeHtml, sanitizeMediaUrl, toVariantUrl } from '../utils/dom.js';
 import { mountProductGallery } from './ProductGallery.js';
-import { variantImage, resolveDistinctHoverUrl } from '../utils/productMedia.js';
+import { variantImage, mountCardHoverMedia } from '../utils/productMedia.js';
 import { buildLiveLogistics, getCachedStoreSettings, loadPublicStoreSettings, resolveColorSwatch } from '../utils/storeLogistics.js';
 import { animate } from 'motion';
 import { flyToCart } from '../utils/flyToCart.js';
@@ -483,14 +483,10 @@ export function createProductPage({ onAddedToCart, onBuyNow, onNavigate }) {
           ${relatedProducts.map(p => {
             const pPrice = extractPriceMinor(p.min_price_minor ?? p.min_price);
             const pDisplayPrice = formatDisplayPrice(pPrice);
-            const pImg = sanitizeMediaUrl(p.image_url, '');
-            const distinctHover = resolveDistinctHoverUrl(p);
-            const pHoverImg = distinctHover ? sanitizeMediaUrl(distinctHover, '') : '';
             return `
-              <a href="/products/${encodeURIComponent(p.slug)}" data-nav="/products/${encodeURIComponent(p.slug)}" class="product-related-card">
-                <div class="product-related-media ${pHoverImg ? 'has-hover' : ''}">
-                  ${pImg ? `<img src="${pImg}" alt="${escapeHtml(p.title)}" class="product-related-img product-related-img-primary ${pHoverImg ? 'has-hover' : ''}" loading="lazy" decoding="async" />` : '<div class="product-gallery-neutral-fallback"><span>AZ</span></div>'}
-                  ${pHoverImg ? `<img src="${pHoverImg}" alt="${escapeHtml(p.title)} alternate view" class="product-related-img product-related-img-hover" loading="lazy" decoding="async" />` : ''}
+              <a href="/products/${encodeURIComponent(p.slug)}" data-nav="/products/${encodeURIComponent(p.slug)}" class="product-related-card" data-related-id="${escapeHtml(p.id)}">
+                <div class="product-related-media">
+                  ${p.image_url ? '' : '<div class="product-gallery-neutral-fallback"><span>AZ</span></div>'}
                 </div>
                 <div class="product-related-meta">
                   <h3 class="product-related-card-title">${escapeHtml(p.title)}</h3>
@@ -508,6 +504,16 @@ export function createProductPage({ onAddedToCart, onBuyNow, onNavigate }) {
     const host = container.querySelector('#product-related-host');
     if (!host) return;
     host.innerHTML = renderRelatedHtml();
+    relatedProducts.forEach(p => {
+      if (!p.image_url) return;
+      const mediaHost = host.querySelector(`[data-related-id="${p.id}"] .product-related-media`);
+      mountCardHoverMedia(mediaHost, p, {
+        baseClass: 'product-related-img',
+        width: 600,
+        height: 800,
+        fallbackAlt: 'Product',
+      });
+    });
     host.querySelectorAll('a[data-nav]').forEach(link => {
       link.addEventListener('click', (e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

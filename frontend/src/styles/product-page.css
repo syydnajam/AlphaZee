@@ -1294,7 +1294,7 @@ body.lightbox-open .mobile-purchase-bar,
 
 .product-related-media {
   position: relative;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: var(--card-media-ratio, 3 / 4);
   background-color: #F0F0EB;
   border-radius: var(--radius-media);
   border: 1px solid var(--color-border-subtle);
@@ -1307,10 +1307,14 @@ body.lightbox-open .mobile-purchase-bar,
 }
 
 .product-related-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  object-position: center;
+  object-fit: cover;
+  object-position: var(--card-focal, 50% 50%);
+  transform: scale(var(--card-zoom, 1));
+  transform-origin: var(--card-focal, 50% 50%);
   transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1), transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1319,24 +1323,28 @@ body.lightbox-open .mobile-purchase-bar,
   inset: 0;
 }
 
-.product-related-img-hover {
+.product-related-img-hover,
+.product-related-img-secondary {
   opacity: 0;
   pointer-events: none;
+  object-position: var(--card-hover-focal, 50% 50%);
+  transform: scale(var(--card-hover-zoom, 1));
+  transform-origin: var(--card-hover-focal, 50% 50%);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .product-related-card:hover .product-related-img-primary:not(.has-hover) {
-    transform: scale(1.04);
+  .product-related-card:hover .product-related-img-primary:not(.has-hover):not(.has-secondary) {
+    transform: scale(calc(var(--card-zoom, 1) * 1.04));
   }
-
-  .product-related-card:hover .product-related-img-primary.has-hover {
+  .product-related-card:hover .product-related-img-primary.has-hover,
+  .product-related-card:hover .product-related-img-primary.has-secondary {
     opacity: 0;
-    transform: none;
+    transform: scale(var(--card-zoom, 1));
   }
-
-  .product-related-card:hover .product-related-img-hover {
+  .product-related-card:hover .product-related-img-hover,
+  .product-related-card:hover .product-related-img-secondary {
     opacity: 1;
-    transform: none;
+    transform: scale(var(--card-hover-zoom, 1));
   }
 }
 

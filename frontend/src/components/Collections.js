@@ -117,8 +117,9 @@ export function createCollectionsSection(onSelectCollection, { limit = null, onN
         const mediaHost = grid.querySelector(`[data-collection="${col.id}"] .collection-card-media`);
         mountCardHoverMedia(mediaHost, col, {
           baseClass: 'collection-img',
-          width: 450,
-          height: 562,
+          width: 600,
+          height: 800,
+          sizes: '(max-width: 639px) 75vw, (max-width: 1023px) 45vw, 33vw',
           fallbackAlt: 'Collection',
         });
       });

@@ -23,6 +23,7 @@
   --color-hero-overlay: rgba(14, 28, 22, 0.65);
   --color-badge-bg: #E8F2EE;
   --color-badge-text: #145C44;
+  --card-media-ratio: 3 / 4;
 
   /* Typography */
   --font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;

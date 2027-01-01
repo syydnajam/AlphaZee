@@ -1657,13 +1657,13 @@ export function mountCatalogSection(section, container, context) {
       const fx = frontLink?.focal_x ?? 50;
       const fy = frontLink?.focal_y ?? 50;
       const zm = frontLink?.zoom_scale ?? 1.0;
-      frontNode.innerHTML = frontAsset ? `<img src="${esc(sanitizeMediaUrl(frontAsset.url))}" alt="Card front" style="width: 100%; height: 100%; object-fit: cover; object-position: ${fx}% ${fy}%; transform: scale(${zm}); border-radius: 4px;">` : 'No front image';
+      frontNode.innerHTML = frontAsset ? `<img src="${esc(sanitizeMediaUrl(frontAsset.url))}" alt="Card front" style="width: 100%; height: 100%; object-fit: cover; object-position: ${fx}% ${fy}%; transform: scale(${zm}); transform-origin: ${fx}% ${fy}%; border-radius: 4px;">` : 'No front image';
     }
     if (hoverNode) {
       const hfx = hoverLink?.focal_x ?? 50;
       const hfy = hoverLink?.focal_y ?? 50;
       const hzm = hoverLink?.zoom_scale ?? 1.0;
-      hoverNode.innerHTML = hoverAsset ? `<img src="${esc(sanitizeMediaUrl(hoverAsset.url))}" alt="Card hover" style="width: 100%; height: 100%; object-fit: cover; object-position: ${hfx}% ${hfy}%; transform: scale(${hzm}); border-radius: 4px;">` : 'No hover image';
+      hoverNode.innerHTML = hoverAsset ? `<img src="${esc(sanitizeMediaUrl(hoverAsset.url))}" alt="Card hover" style="width: 100%; height: 100%; object-fit: cover; object-position: ${hfx}% ${hfy}%; transform: scale(${hzm}); transform-origin: ${hfx}% ${hfy}%; border-radius: 4px;">` : 'No hover image';
     }
 
     if (clearFrontBtn) clearFrontBtn.style.display = frontAsset ? 'inline-block' : 'none';
@@ -2341,20 +2341,20 @@ export function mountCatalogSection(section, container, context) {
             <span class="catalog-field-label">Primary Image (Card Front)</span>
             ${mediaPickerControl({ id: 'col-primary-media-select', name: 'image_media_id', kind: 'image', selectedId: collection.image_media_id || '', placeholder: 'Select primary image…', title: 'Select Collection Primary Image', fallbackLabel: collection.image_media_id ? 'Current saved primary image' : '' })}
             <div class="collection-image-preview-box" id="col-primary-preview">
-              ${collection.image_url ? `<img src="${esc(collection.image_url)}" class="collection-preview-thumb" style="object-position: ${colFocalX}% ${colFocalY}%; transform: scale(${colZoom});">` : '<span class="collection-preview-empty">No primary image</span>'}
+              ${collection.image_url ? `<img src="${esc(collection.image_url)}" class="collection-preview-thumb" style="object-position: ${colFocalX}% ${colFocalY}%; transform: scale(${colZoom}); transform-origin: ${colFocalX}% ${colFocalY}%;">` : '<span class="collection-preview-empty">No primary image</span>'}
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-col-frame-primary" style="margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem;">
-              Frame Card Front (4:5)
+              Frame Card Front (3:4)
             </button>
           </div>
           <div class="collection-image-field-wrap">
             <span class="catalog-field-label">Hover Image (Card Back)</span>
             ${mediaPickerControl({ id: 'col-hover-media-select', name: 'hover_image_media_id', kind: 'image', selectedId: collection.hover_image_media_id || '', placeholder: 'Select hover image (optional)…', title: 'Select Collection Hover Image', fallbackLabel: collection.hover_image_media_id ? 'Current saved hover image' : '' })}
             <div class="collection-image-preview-box" id="col-hover-preview">
-              ${collection.hover_image_url ? `<img src="${esc(collection.hover_image_url)}" class="collection-preview-thumb" style="object-position: ${colHoverFocalX}% ${colHoverFocalY}%; transform: scale(${colHoverZoom});">` : '<span class="collection-preview-empty">No hover image</span>'}
+              ${collection.hover_image_url ? `<img src="${esc(collection.hover_image_url)}" class="collection-preview-thumb" style="object-position: ${colHoverFocalX}% ${colHoverFocalY}%; transform: scale(${colHoverZoom}); transform-origin: ${colHoverFocalX}% ${colHoverFocalY}%;">` : '<span class="collection-preview-empty">No hover image</span>'}
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-col-frame-hover" style="margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem;">
-              Frame Card Hover (4:5)
+              Frame Card Hover (3:4)
             </button>
           </div>
         </div>
@@ -2471,8 +2471,8 @@ export function mountCatalogSection(section, container, context) {
       openFramingStudio({
         mediaUrl: url,
         isVideo: false,
-        title: 'Collection Front Card (4:5 Editorial) Framing Studio',
-        aspectRatio: '4:5',
+        title: 'Collection Front Card (3:4) Framing Studio',
+        aspectRatio: '3:4',
         initialFocalX: colFocalX,
         initialFocalY: colFocalY,
         initialZoom: colZoom,
@@ -2489,6 +2489,7 @@ export function mountCatalogSection(section, container, context) {
           if (img) {
             img.style.objectPosition = `${focalX}% ${focalY}%`;
             img.style.transform = `scale(${zoom})`;
+            img.style.transformOrigin = `${focalX}% ${focalY}%`;
           }
           markDirty();
           status(`Collection front framing set to (${focalX}%, ${focalY}%, ${zoom}x). Save to persist.`);
@@ -2507,8 +2508,8 @@ export function mountCatalogSection(section, container, context) {
       openFramingStudio({
         mediaUrl: url,
         isVideo: false,
-        title: 'Collection Hover Card (4:5 Editorial) Framing Studio',
-        aspectRatio: '4:5',
+        title: 'Collection Hover Card (3:4) Framing Studio',
+        aspectRatio: '3:4',
         initialFocalX: colHoverFocalX,
         initialFocalY: colHoverFocalY,
         initialZoom: colHoverZoom,
@@ -2525,6 +2526,7 @@ export function mountCatalogSection(section, container, context) {
           if (img) {
             img.style.objectPosition = `${focalX}% ${focalY}%`;
             img.style.transform = `scale(${zoom})`;
+            img.style.transformOrigin = `${focalX}% ${focalY}%`;
           }
           markDirty();
           status(`Collection hover framing set to (${focalX}%, ${focalY}%, ${zoom}x). Save to persist.`);

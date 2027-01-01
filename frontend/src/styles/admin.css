@@ -1095,8 +1095,9 @@ body.admin-body-lock {
   align-items: center;
 }
 .role-thumbnail {
-  width: 80px;
-  height: 100px;
+  width: 90px;
+  aspect-ratio: 3 / 4;
+  height: auto;
   object-fit: cover;
   border-radius: var(--admin-radius-tag);
   background: var(--admin-bg-deep);
@@ -2760,8 +2761,9 @@ body.admin-body-lock {
 }
 
 .collection-image-preview-box {
-  width: 100%;
-  height: 140px;
+  width: 135px;
+  aspect-ratio: 3 / 4;
+  height: auto;
   border-radius: var(--admin-radius-control);
   background: var(--admin-bg-deep);
   border: 1px dashed var(--admin-border-hairline);
