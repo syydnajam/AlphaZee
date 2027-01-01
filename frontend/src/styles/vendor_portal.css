@@ -722,7 +722,7 @@ body:has(.vendor-portal-container) {
 @media (max-width: 1023px) {
   .vp-matrix, .vp-matrix tbody { display: block; }
   .vp-matrix thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .vp-matrix-row {
+  .vp-matrix .vp-matrix-row {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px 12px;
@@ -731,15 +731,15 @@ body:has(.vendor-portal-container) {
   }
   .vp-matrix .vp-matrix-row > th,
   .vp-matrix .vp-matrix-row > td { padding: 0; border: 0; min-width: 0; }
-  .vp-matrix-size { grid-column: 1; grid-row: 1; }
-  .vp-matrix-sku { grid-column: 2 / 4; grid-row: 1; text-align: right !important; }
-  .vp-matrix-cost { grid-column: 1; grid-row: 2; }
-  .vp-matrix-held { grid-column: 2; grid-row: 2; }
-  .vp-matrix-available { grid-column: 3; grid-row: 2; }
+  .vp-matrix .vp-matrix-size { grid-column: 1; grid-row: 1; }
+  .vp-matrix .vp-matrix-sku { grid-column: 2 / 4; grid-row: 1; text-align: right !important; }
+  .vp-matrix .vp-matrix-cost { grid-column: 1; grid-row: 2; }
+  .vp-matrix .vp-matrix-held { grid-column: 2; grid-row: 2; }
+  .vp-matrix .vp-matrix-available { grid-column: 3; grid-row: 2; }
   .vp-mobile-label { display: block; font-size: 11px; line-height: 1.5; color: var(--vp-muted); }
   .vp-size-prefix { display: inline; margin-right: 6px; font-weight: 400; }
-  .vp-matrix-count { grid-column: 1 / 4; grid-row: 3; }
-  .vp-matrix-actions { grid-column: 1 / 4; grid-row: 4; }
+  .vp-matrix .vp-matrix-count { grid-column: 1 / 4; grid-row: 3; }
+  .vp-matrix .vp-matrix-actions { grid-column: 1 / 4; grid-row: 4; }
   .vp-inline-stepper .vp-step-btn { display: grid; width: 44px; height: 44px; flex: 0 0 44px; }
   .vp-matrix-stock-input { flex: 1; max-width: 112px; height: 44px; }
   .vp-recorded-count { font-size: 12px; }
@@ -755,7 +755,7 @@ body:has(.vendor-portal-container) {
 
 @media (max-width: 767px) {
   .vendor-portal-container {
-    padding: 18px max(14px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    padding: 18px max(14px, env(safe-area-inset-right)) max(84px, calc(64px + env(safe-area-inset-bottom))) max(14px, env(safe-area-inset-left));
   }
   .vendor-portal-container.vp-login-mode { padding: 20px 14px; }
   .vp-login-card { padding: 22px 18px; }
