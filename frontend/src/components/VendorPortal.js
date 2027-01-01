@@ -65,6 +65,7 @@ export function initVendorPortal() {
   let refreshing = false;
   let batchGeneration = 0;
   let stockStream = null;
+  const folderState = { productId: null, color: null, variantId: null };
   const drafts = new VendorCountDrafts();
   const previousOverflow = document.body.style.overflow;
   const emptyOnboardingDraft = () => ({
@@ -609,6 +610,8 @@ export function initVendorPortal() {
   function renderMatrix(items = stockItems) {
     return createVendorStockMatrix({
       items, totalItems, limit, drafts, saving,
+      folderState,
+      onNavigateFolder: () => render(),
       onSave: prepareCounts, onCount: openCountModal, onShortage: openShortageModal,
       onDiscard: () => {
         restoreFocusId = 'vp-stock-search';

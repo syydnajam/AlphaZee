@@ -22,6 +22,70 @@ export function groupVendorStock(items) {
   return [...groups.values()];
 }
 
+export function groupVendorHierarchy(items) {
+  const rankSize = (value) => {
+    const index = sizeOrder.indexOf(String(value || '').toUpperCase());
+    return index < 0 ? sizeOrder.length : index;
+  };
+  const products = new Map();
+  for (const item of items || []) {
+    const pid = String(item.product_id);
+    if (!products.has(pid)) {
+      products.set(pid, {
+        product_id: pid,
+        title: item.product_title,
+        slug: item.product_slug || '',
+        thumbnail: item.thumbnail_url,
+        totalPhysical: 0,
+        totalHeld: 0,
+        totalAvailable: 0,
+        colorMap: new Map(),
+      });
+    }
+    const prod = products.get(pid);
+    if (!prod.thumbnail && item.thumbnail_url) prod.thumbnail = item.thumbnail_url;
+    prod.totalPhysical += Number(item.allocated_on_hand || 0);
+    prod.totalHeld += Number(item.held_quantity || 0);
+    prod.totalAvailable += Number(item.available_quantity || 0);
+
+    const colorLabel = item.color || 'Standard';
+    if (!prod.colorMap.has(colorLabel)) {
+      prod.colorMap.set(colorLabel, {
+        color: colorLabel,
+        totalPhysical: 0,
+        totalHeld: 0,
+        totalAvailable: 0,
+        items: [],
+      });
+    }
+    const col = prod.colorMap.get(colorLabel);
+    col.totalPhysical += Number(item.allocated_on_hand || 0);
+    col.totalHeld += Number(item.held_quantity || 0);
+    col.totalAvailable += Number(item.available_quantity || 0);
+    col.items.push(item);
+  }
+  return [...products.values()].map(prod => {
+    const colors = [...prod.colorMap.values()].map(col => {
+      col.items.sort((a, b) =>
+        rankSize(a.size) - rankSize(b.size) ||
+        String(a.size || '').localeCompare(String(b.size || ''), undefined, { numeric: true }) ||
+        a.variant_id - b.variant_id
+      );
+      return col;
+    });
+    return {
+      product_id: prod.product_id,
+      title: prod.title,
+      slug: prod.slug,
+      thumbnail: prod.thumbnail,
+      totalPhysical: prod.totalPhysical,
+      totalHeld: prod.totalHeld,
+      totalAvailable: prod.totalAvailable,
+      colors,
+    };
+  });
+}
+
 // Drafts survive page/search/refresh, but versions are never silently rebased.
 export class VendorCountDrafts {
   constructor() { this.entries = new Map(); }

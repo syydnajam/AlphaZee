@@ -69,7 +69,6 @@ export const storeConfig = {
       { label: 'Privacy Policy', href: null },
       { label: 'Terms of Service', href: null },
       { label: 'Return Policy', href: null },
-      { label: 'Owner Console', href: '/admin' },
     ]
   }
 };

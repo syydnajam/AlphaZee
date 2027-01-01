@@ -494,25 +494,6 @@ html[data-storefront-theme="light"] .fly-to-cart-crest {
   transform: scale(0.92);
 }
 
-.footer-theme-toggle {
-  background: none;
-  border: 0;
-  padding: 2px 6px;
-  font-size: 12px;
-  color: inherit;
-  opacity: 0.72;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  transition: opacity 150ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .footer-theme-toggle:hover {
-    opacity: 1;
-  }
-}
-
 /* Fly-to-Navbar Add-to-Cart Layer & Catch Effects */
 .fly-to-cart-layer {
   position: fixed;

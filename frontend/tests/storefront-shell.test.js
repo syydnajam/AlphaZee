@@ -34,7 +34,7 @@ test('offline storefront mounts, closed overlays are inert, and shell controls r
   document.getElementById('nav-track-order').click();
   assert.equal(window.location.pathname, '/login');
   assert.ok(document.getElementById('btn-account'));
-  assert.ok(document.querySelector('a[href="/admin"]'));
+  assert.equal(document.querySelector('a[href="/admin"]'), null);
   assert.equal(document.getElementById('admin-modal'), null);
 
   // Every account/orders trigger, including mobile/footer, is wired identically.

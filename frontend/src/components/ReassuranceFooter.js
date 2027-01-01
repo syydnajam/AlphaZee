@@ -1,8 +1,16 @@
 import { storeConfig } from '../data/store-config.js';
 import { createBrandLogo } from './BrandLogo.js';
-import { getStorefrontTheme, subscribeStorefrontTheme, toggleStorefrontTheme } from '../utils/theme.js';
 import { fetchPublicStoreSettings } from '../utils/api.js';
 import { observeAndAnimateCards } from '../utils/catalogMotion.js';
+
+function formatWhatsAppDigits(rawPhone) {
+  const digits = String(rawPhone || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) return digits.slice(2);
+  if (digits.startsWith('03') && digits.length >= 10) return `92${digits.slice(1)}`;
+  if (digits.startsWith('0') && digits.length >= 10) return `92${digits.slice(1)}`;
+  return digits;
+}
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -147,7 +155,6 @@ export function createReassuranceAndFooter() {
             ${storeConfig.footerLinks.legal.map(l => `
               ${l.href ? `<a href="${l.href}" class="footer-link">${l.label}</a>` : `<span class="footer-link" aria-disabled="true">${l.label} (not yet available)</span>`}
             `).join('')}
-            <button type="button" class="footer-theme-toggle" id="footer-theme-toggle" aria-label="Toggle storefront theme">${getStorefrontTheme() === 'dark' ? 'Light mode' : 'Dark mode'}</button>
           </div>
           <div class="footer-copyright">© ${new Date().getFullYear()} AlphaZee. All rights reserved.</div>
         </div>
@@ -181,16 +188,6 @@ export function createReassuranceAndFooter() {
   const reassuranceStrip = wrapper.querySelector('.reassurance-strip');
   if (reassuranceStrip) {
     observeAndAnimateCards(reassuranceStrip, '.reassurance-item');
-  }
-
-  const footerThemeBtn = wrapper.querySelector('#footer-theme-toggle');
-  if (footerThemeBtn) {
-    footerThemeBtn.addEventListener('click', () => {
-      toggleStorefrontTheme();
-    });
-    subscribeStorefrontTheme(next => {
-      footerThemeBtn.textContent = next === 'dark' ? 'Light mode' : 'Dark mode';
-    });
   }
 
   const backToTopBtn = wrapper.querySelector('#storefront-back-to-top');
@@ -277,25 +274,28 @@ export function createReassuranceAndFooter() {
       let buttonsHtml = '';
 
       if (settings.support_phone) {
-        const phone = settings.support_phone.trim();
-        const phoneClean = phone.replace(/[^0-9]/g, '');
+        const phoneClean = formatWhatsAppDigits(settings.support_phone.trim());
         const prefillMsg = encodeURIComponent(settings.whatsapp_prefill_message || 'Hi AlphaZee, I have a question regarding my order:');
-        buttonsHtml += `
-          <a href="https://wa.me/${phoneClean}?text=${prefillMsg}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp-action" style="font-size: 0.8125rem; font-weight: 600; padding: 10px 16px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #25D366; color: #052e16; border-radius: 6px; text-decoration: none; box-shadow: 0 2px 8px rgba(37, 211, 102, 0.25); transition: transform 0.15s ease, background 0.15s ease;">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/>
-            </svg>
-            Chat on WhatsApp
-          </a>
-        `;
+        if (phoneClean) {
+          buttonsHtml += `
+            <a href="https://wa.me/${phoneClean}?text=${prefillMsg}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp-action">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/>
+              </svg>
+              Chat on WhatsApp
+            </a>
+          `;
+        }
       }
 
       if (settings.support_email) {
         const email = settings.support_email.trim();
         const subject = encodeURIComponent(settings.email_subject_template || 'AlphaZee Customer Inquiry');
-        const body = encodeURIComponent(settings.email_body_template || '');
+        const body = encodeURIComponent(
+          settings.email_body_template || 'Hi AlphaZee Team,\n\nI need assistance with:\n\nOrder Number (optional):\n'
+        );
         buttonsHtml += `
-          <a href="mailto:${escapeHtml(email)}?subject=${subject}&body=${body}" class="btn btn-email-action" style="font-size: 0.8125rem; font-weight: 500; padding: 10px 16px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: rgba(255, 255, 255, 0.08); color: #F3F4F6; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px; text-decoration: none; transition: background 0.15s ease, border-color 0.15s ease;">
+          <a href="mailto:${escapeHtml(email)}?subject=${subject}&body=${body}" target="_blank" rel="noopener noreferrer" class="btn btn-email-action">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
             Email Customer Care
           </a>
